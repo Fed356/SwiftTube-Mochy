@@ -10,4 +10,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: app-windows
-          path: native/target/release/*.exe.
+          path: '**/release/*.exe'
