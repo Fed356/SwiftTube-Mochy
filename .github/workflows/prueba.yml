@@ -1,0 +1,13 @@
+name: Prueba
+on: push
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release
+        working-directory: native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-windows
+          path: native/target/release/*.exe.
