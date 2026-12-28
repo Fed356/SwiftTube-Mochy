@@ -53,10 +53,23 @@ const TOAST_GROUP: &str = "swifttube";
 #[cfg(target_os = "windows")]
 const COVER_PLACEMENT: &str = "hero";
 
-// tamaño en píxeles de los iconos de los botones: windows los dibuja a su tamaño real, así que uno de 64 px
-// vuelve el botón altísimo y deja un hueco grande debajo. Con 24 el botón queda compacto; si se ven chicos, sube este número
+// botones con icono (true) o con texto (false). windows convierte los botones con icono en botones altos y no deja
+// cambiarles la altura; los botones de texto salen de altura normal. Para volver a los iconos, pon true
 #[cfg(target_os = "windows")]
-const BUTTON_ICON_PX: u32 = 24;
+const ICON_BUTTONS: bool = false;
+
+// tamaño en píxeles de los iconos cuando ICON_BUTTONS es true (windows recomienda 16)
+#[cfg(target_os = "windows")]
+const BUTTON_ICON_PX: u32 = 16;
+
+// segundos que la ventanita puede quedarse en pantalla; pasado ese tiempo el aviso se vuelve a poner en silencio en el panel,
+// que es lo único que hace desaparecer la ventanita (windows no la cierra sola mientras se actualiza la barra)
+#[cfg(target_os = "windows")]
+const POPUP_SECS: u64 = 7;
+
+// la última posición y duración que llegaron del reproductor, para repintar el aviso al cerrar la ventanita
+#[cfg(target_os = "windows")]
+static LATEST: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((0.0, 0.0));
 
 // cada aviso nuevo sube este contador; si cuando termina de bajar la carátula ya empezó otra canción, se descarta
 #[cfg(target_os = "windows")]
@@ -210,17 +223,17 @@ fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>, po
 
     // los controles van debajo del texto, en la parte gris, solo con icono
     let actions = element("actions", &[])?;
-    let buttons: [(&str, &str, &[u8]); 3] = [
-        ("anterior", "icono-anterior.png", include_bytes!("icono-anterior.png")),
-        ("pausa", "icono-pausa.png", include_bytes!("icono-pausa.png")),
-        ("siguiente", "icono-siguiente.png", include_bytes!("icono-siguiente.png")),
+    let buttons: [(&str, &str, &str, &[u8]); 3] = [
+        ("anterior", "Anterior", "icono-anterior.png", include_bytes!("icono-anterior.png")),
+        ("pausa", "Pausa", "icono-pausa.png", include_bytes!("icono-pausa.png")),
+        ("siguiente", "Siguiente", "icono-siguiente.png", include_bytes!("icono-siguiente.png")),
     ];
-    for (action, name, bytes) in buttons {
-        let icon = save_button_icon(name, bytes).map(|p| file(&p));
-        // si el icono no se pudo guardar, el botón sale con su nombre
+    for (action, label, name, bytes) in buttons {
+        let icon = if ICON_BUTTONS { save_button_icon(name, bytes).map(|p| file(&p)) } else { None };
+        // sin icono (o si no se pudo guardar), el botón sale con su texto
         let (content, uri) = match &icon {
             Some(uri) => ("", uri.as_str()),
-            None => (action, ""),
+            None => (label, ""),
         };
         actions.AppendChild(&element("action", &[("content", content), ("imageUri", uri), ("arguments", action)])?)?;
     }
@@ -277,7 +290,15 @@ fn post(title: &str, subtitle: &str, cover: &str, popup: bool, position: f64, du
             return;
         }
         let popup = POPUP_PENDING.swap(false, Ordering::SeqCst);
-        let _ = show_toast(&title, &subtitle, cover, popup, position, duration);
+        let _ = show_toast(&title, &subtitle, cover.clone(), popup, position, duration);
+        if popup {
+            std::thread::sleep(std::time::Duration::from_secs(POPUP_SECS));
+            // si empezó otra canción o se pulsó un botón, ese aviso ya se encarga de sí mismo
+            if GENERATION.load(Ordering::SeqCst) == generation {
+                let (now, total) = LATEST.lock().map(|l| *l).unwrap_or((position, duration));
+                let _ = show_toast(&title, &subtitle, cover, false, now, total);
+            }
+        }
     });
 }
 
@@ -302,6 +323,9 @@ pub(crate) fn progress(position: f64, duration: f64) {
     use windows::core::HSTRING;
     use windows::UI::Notifications::ToastNotificationManager;
 
+    if let Ok(mut latest) = LATEST.lock() {
+        *latest = (position, duration);
+    }
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     static SEQUENCE: AtomicU32 = AtomicU32::new(1);
     static WORKER: OnceLock<Option<mpsc::Sender<(f64, f64)>>> = OnceLock::new();
