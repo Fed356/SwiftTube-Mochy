@@ -361,7 +361,7 @@ impl Shell {
         // SwiftTube: si no puedes ver la ventana (minimizada, en la bandeja o tapada), un aviso del
         // sistema te dice qué empezó a sonar, salvo que lo hayas apagado en Ajustes
         if self.hidden && super::settings_prefs::song_notifications_enabled(&self.settings) {
-            crate::notify::song_changed(&song.title, &song.artist_names());
+            crate::notify::song_changed(&song.title, &song.artist_names(), &song.thumbnail);
         }
         self.current = Some(song);
         self.push_player_mirror(true);

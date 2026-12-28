@@ -4,7 +4,7 @@
 // mantiene su conexión de d-bus fuera del hilo que dibuja la ventana.
 
 #[cfg(target_os = "linux")]
-pub(crate) fn song_changed(title: &str, subtitle: &str) {
+pub(crate) fn song_changed(title: &str, subtitle: &str, _cover: &str) {
     let title = title.to_string();
     let subtitle = subtitle.to_string();
     let _ = std::thread::Builder::new().name("mochy-notify".into()).spawn(move || {
@@ -39,16 +39,65 @@ pub(crate) fn song_changed(title: &str, subtitle: &str) {
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) fn song_changed(title: &str, subtitle: &str) {
+const APP_ID: &str = "SwiftTube.Mochy";
+
+// windows solo muestra el nombre "SwiftTube" si ese identificador está registrado para el usuario
+#[cfg(target_os = "windows")]
+fn register_app() {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let key = format!(r"HKCU\Software\Classes\AppUserModelId\{APP_ID}");
+        let _ = std::process::Command::new("reg")
+            .args(["add", key.as_str(), "/v", "DisplayName", "/t", "REG_SZ", "/d", "SwiftTube", "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    });
+}
+
+// el aviso solo acepta imágenes guardadas en disco, así que la carátula se baja y se guarda como png
+#[cfg(target_os = "windows")]
+fn save_cover(url: &str) -> Option<std::path::PathBuf> {
+    let bytes = if url.starts_with("http") {
+        // las carátulas de google vienen pequeñas: se pide una más grande
+        let url = match url.rfind("=w") {
+            Some(cut) if url.contains("googleusercontent.com") || url.contains("ggpht.com") => format!("{}=w544-h544-l90-rj", &url[..cut]),
+            _ => url.to_string(),
+        };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        rt.block_on(async {
+            let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build().ok()?;
+            let response = client.get(url).send().await.ok()?.error_for_status().ok()?;
+            response.bytes().await.ok().map(|b| b.to_vec())
+        })?
+    } else {
+        std::fs::read(url.trim_start_matches("file://")).ok()?
+    };
+    let dir = std::env::temp_dir().join("swifttube-aviso");
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("caratula.png");
+    image::load_from_memory(&bytes).ok()?.save(&path).ok()?;
+    Some(path)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn song_changed(title: &str, subtitle: &str, cover: &str) {
     use tauri_winrt_notification::{Duration, Toast};
 
     let title = title.to_string();
     let subtitle = subtitle.to_string();
+    let cover = cover.to_string();
     let _ = std::thread::Builder::new().name("mochy-notify".into()).spawn(move || {
-        // sin AppUserModelID propio todavía, así que usa el mismo recurso que notify-rust para estos casos
-        let _ = Toast::new(Toast::POWERSHELL_APP_ID).title(&title).text1(&subtitle).duration(Duration::Short).sound(None).show();
+        register_app();
+        let mut toast = Toast::new(APP_ID).title(&title).text1(&subtitle).duration(Duration::Short).sound(None);
+        // la carátula va arriba, a lo ancho; si no se puede obtener, el aviso sale solo con el texto
+        if let Some(path) = save_cover(&cover) {
+            toast = toast.hero(&path, "Carátula");
+        }
+        let _ = toast.show();
     });
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-pub(crate) fn song_changed(_title: &str, _subtitle: &str) {}
+pub(crate) fn song_changed(_title: &str, _subtitle: &str, _cover: &str) {}
