@@ -65,8 +65,8 @@ winresource = { version = "0.1", default-features = false }
 # the "new song started" toast while the window is minimized; linux gets the same notice through
 # the zbus dependency it already has, so this only adds weight on windows
 tauri-winrt-notification = "0.9"
-# para borrar de la bandeja los avisos anteriores
-windows = { version = "0.62", features = ["UI_Notifications"] }
+# el aviso de windows, con sus botones de icono
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # pure-rust d-bus for the mpris media controls, on zbus 5 so it shares one copy with the tray

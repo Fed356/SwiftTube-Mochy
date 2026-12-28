@@ -99,40 +99,105 @@ fn save_cover(url: &str) -> Option<std::path::PathBuf> {
     Some(path)
 }
 
+// los iconos de los botones tienen que estar en disco, igual que la carátula
+#[cfg(target_os = "windows")]
+fn save_button_icon(name: &str, bytes: &[u8]) -> Option<std::path::PathBuf> {
+    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("SwiftTube");
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).ok()?;
+    Some(path)
+}
+
+// el aviso se arma a mano porque la librería anterior no permite botones con icono
+#[cfg(target_os = "windows")]
+fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>) -> windows::core::Result<()> {
+    use windows::core::{IInspectable, Interface, HSTRING};
+    use windows::Data::Xml::Dom::{XmlDocument, XmlElement};
+    use windows::Foundation::TypedEventHandler;
+    use windows::UI::Notifications::{ToastActivatedEventArgs, ToastNotification, ToastNotificationManager};
+
+    let doc = XmlDocument::new()?;
+    let element = |name: &str, attributes: &[(&str, &str)]| -> windows::core::Result<XmlElement> {
+        let el = doc.CreateElement(&HSTRING::from(name))?;
+        for (key, value) in attributes {
+            el.SetAttribute(&HSTRING::from(*key), &HSTRING::from(*value))?;
+        }
+        Ok(el)
+    };
+    let file = |path: &std::path::Path| format!("file:///{}", path.display());
+
+    let toast = element("toast", &[("duration", "short")])?;
+    let visual = element("visual", &[])?;
+    let binding = element("binding", &[("template", "ToastGeneric")])?;
+    if let Some(path) = cover {
+        binding.AppendChild(&element("image", &[("placement", "hero"), ("src", &file(&path))])?)?;
+    }
+    for line in [title, subtitle] {
+        let text = element("text", &[])?;
+        text.SetInnerText(&HSTRING::from(line))?;
+        binding.AppendChild(&text)?;
+    }
+    visual.AppendChild(&binding)?;
+    toast.AppendChild(&visual)?;
+    toast.AppendChild(&element("audio", &[("silent", "true")])?)?;
+
+    // los controles van debajo del texto, en la parte gris, solo con icono
+    let actions = element("actions", &[])?;
+    let buttons: [(&str, &str, &[u8]); 3] = [
+        ("anterior", "icono-anterior.png", include_bytes!("icono-anterior.png")),
+        ("pausa", "icono-pausa.png", include_bytes!("icono-pausa.png")),
+        ("siguiente", "icono-siguiente.png", include_bytes!("icono-siguiente.png")),
+    ];
+    for (action, name, bytes) in buttons {
+        let icon = save_button_icon(name, bytes).map(|p| file(&p));
+        // si el icono no se pudo guardar, el botón sale con su nombre
+        let (content, uri) = match &icon {
+            Some(uri) => ("", uri.as_str()),
+            None => (action, ""),
+        };
+        actions.AppendChild(&element("action", &[("content", content), ("imageUri", uri), ("arguments", action)])?)?;
+    }
+    toast.AppendChild(&actions)?;
+    doc.AppendChild(&toast)?;
+
+    let notification = ToastNotification::CreateToastNotification(&doc)?;
+    notification.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(|_, args| {
+        use crate::media_keys::{push, MediaKey};
+        let args: &Option<IInspectable> = &args;
+        let action = args
+            .as_ref()
+            .and_then(|a| a.cast::<ToastActivatedEventArgs>().ok())
+            .and_then(|a| a.Arguments().ok())
+            .map(|a| a.to_string());
+        match action.as_deref() {
+            Some("anterior") => push(MediaKey::Previous),
+            Some("pausa") => push(MediaKey::NoticePlayPause),
+            Some("siguiente") => push(MediaKey::Next),
+            _ => {}
+        }
+        Ok(())
+    }))?;
+
+    let app_id = HSTRING::from(APP_ID);
+    // se borran los avisos anteriores para que en la bandeja quede solo el último
+    if let Ok(history) = ToastNotificationManager::History() {
+        let _ = history.ClearWithId(&app_id);
+    }
+    ToastNotificationManager::CreateToastNotifierWithId(&app_id)?.Show(&notification)?;
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    Ok(())
+}
+
 #[cfg(target_os = "windows")]
 pub(crate) fn song_changed(title: &str, subtitle: &str, cover: &str) {
-    use tauri_winrt_notification::{Duration, Toast};
-
     let title = title.to_string();
     let subtitle = subtitle.to_string();
     let cover = cover.to_string();
     let _ = std::thread::Builder::new().name("mochy-notify".into()).spawn(move || {
         register_app();
-        let mut toast = Toast::new(APP_ID).title(&title).text1(&subtitle).duration(Duration::Short).sound(None);
         // la carátula va arriba, a lo ancho; si no se puede obtener, el aviso sale solo con el texto
-        if let Some(path) = save_cover(&cover) {
-            toast = toast.hero(&path, "Carátula");
-        }
-        // los controles van debajo del texto, en la parte gris
-        toast = toast
-            .add_button("⏮", "anterior")
-            .add_button("⏯", "pausa")
-            .add_button("⏭", "siguiente")
-            .on_activated(|action| {
-                use crate::media_keys::{push, MediaKey};
-                match action.as_deref() {
-                    Some("anterior") => push(MediaKey::Previous),
-                    Some("pausa") => push(MediaKey::NoticePlayPause),
-                    Some("siguiente") => push(MediaKey::Next),
-                    _ => {}
-                }
-                Ok(())
-            });
-        // se borran los avisos anteriores para que en la bandeja quede solo el último
-        if let Ok(history) = windows::UI::Notifications::ToastNotificationManager::History() {
-            let _ = history.ClearWithId(&windows::core::HSTRING::from(APP_ID));
-        }
-        let _ = toast.show();
+        let _ = show_toast(&title, &subtitle, save_cover(&cover));
     });
 }
 
