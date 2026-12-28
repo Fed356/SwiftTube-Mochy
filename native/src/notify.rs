@@ -58,12 +58,7 @@ const TOAST_GROUP: &str = "swifttube";
 #[cfg(target_os = "windows")]
 const BUTTON_ICON_PX: u32 = 16;
 
-// segundos que la ventanita puede quedarse en pantalla; pasado ese tiempo el aviso se vuelve a poner en silencio en el panel,
-// que es lo único que hace desaparecer la ventanita (windows no la cierra sola mientras se actualiza la barra)
-#[cfg(target_os = "windows")]
-const POPUP_SECS: u64 = 7;
-
-// la última posición y duración que llegaron del reproductor, para repintar el aviso al cerrar la ventanita
+// la última posición y duración que llegaron del reproductor, para la barra de la ventanita (ver popup.rs)
 #[cfg(target_os = "windows")]
 static LATEST: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((0.0, 0.0));
 
@@ -154,7 +149,7 @@ fn save_button_icon(name: &str, bytes: &[u8]) -> Option<std::path::PathBuf> {
 
 // 83.4 segundos -> "01:23"
 #[cfg(target_os = "windows")]
-fn clock(secs: f64) -> String {
+pub(crate) fn clock(secs: f64) -> String {
     let total = if secs.is_finite() && secs > 0.0 { secs as u64 } else { 0 };
     format!("{:02}:{:02}", total / 60, total % 60)
 }
@@ -182,9 +177,26 @@ fn progress_data(position: f64, duration: f64) -> windows::core::Result<windows:
     Ok(data)
 }
 
+#[cfg(target_os = "windows")]
+pub(crate) fn latest() -> (f64, f64) {
+    LATEST.lock().map(|l| *l).unwrap_or((0.0, 0.0))
+}
+
+// la carátula en rgb, recortada para llenar ese tamaño
+#[cfg(target_os = "windows")]
+pub(crate) fn load_art(path: &std::path::Path, width: u32, height: u32) -> Option<Vec<u8>> {
+    Some(image::open(path).ok()?.resize_to_fill(width, height, image::imageops::FilterType::Lanczos3).to_rgb8().into_raw())
+}
+
+// un icono incluido en la app, en rgba y del tamaño pedido
+#[cfg(target_os = "windows")]
+pub(crate) fn load_icon(bytes: &[u8], size: u32) -> Option<Vec<u8>> {
+    Some(image::load_from_memory(bytes).ok()?.resize_exact(size, size, image::imageops::FilterType::Lanczos3).to_rgba8().into_raw())
+}
+
 // el aviso se arma a mano porque la librería anterior no permite botones con icono
 #[cfg(target_os = "windows")]
-fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>, popup: bool, simple: bool, position: f64, duration: f64) -> windows::core::Result<()> {
+fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>, simple: bool, position: f64, duration: f64) -> windows::core::Result<()> {
     use windows::core::{IInspectable, Interface, HSTRING};
     use windows::Data::Xml::Dom::{XmlDocument, XmlElement};
     use windows::Foundation::TypedEventHandler;
@@ -258,8 +270,8 @@ fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>, po
     // misma etiqueta y grupo que el aviso anterior: windows lo reemplaza en el panel en vez de apilar otro
     let _ = notification.SetTag(&HSTRING::from(TOAST_TAG));
     let _ = notification.SetGroup(&HSTRING::from(TOAST_GROUP));
-    // un refresco (después de pulsar un botón) vuelve al panel sin saltar otra vez como ventanita
-    let _ = notification.SetSuppressPopup(!popup);
+    // este aviso solo va al panel: la ventanita del escritorio la dibuja la app (popup.rs)
+    let _ = notification.SetSuppressPopup(true);
 
     let app_id = HSTRING::from(APP_ID);
     ToastNotificationManager::CreateToastNotifierWithId(&app_id)?.Show(&notification)?;
@@ -286,14 +298,9 @@ fn post(title: &str, subtitle: &str, cover: &str, popup: bool, simple: bool, pos
             return;
         }
         let popup = POPUP_PENDING.swap(false, Ordering::SeqCst);
-        let _ = show_toast(&title, &subtitle, cover.clone(), popup, simple, position, duration);
+        let _ = show_toast(&title, &subtitle, cover.clone(), simple, position, duration);
         if popup {
-            std::thread::sleep(std::time::Duration::from_secs(POPUP_SECS));
-            // si empezó otra canción o se pulsó un botón, ese aviso ya se encarga de sí mismo
-            if GENERATION.load(Ordering::SeqCst) == generation {
-                let (now, total) = LATEST.lock().map(|l| *l).unwrap_or((position, duration));
-                let _ = show_toast(&title, &subtitle, cover, false, simple, now, total);
-            }
+            crate::popup::show(title, subtitle, cover, simple);
         }
     });
 }
@@ -301,6 +308,10 @@ fn post(title: &str, subtitle: &str, cover: &str, popup: bool, simple: bool, pos
 // una canción nueva: el aviso se actualiza en su lugar y salta como ventanita
 #[cfg(target_os = "windows")]
 pub(crate) fn song_changed(title: &str, subtitle: &str, cover: &str, popup: bool, simple: bool) {
+    // la barra empieza en cero, sin arrastrar el tiempo de la canción anterior
+    if let Ok(mut latest) = LATEST.lock() {
+        *latest = (0.0, 0.0);
+    }
     post(title, subtitle, cover, popup, simple, 0.0, 0.0);
 }
 
@@ -318,6 +329,7 @@ pub(crate) fn clear() {
     use windows::UI::Notifications::ToastNotificationManager;
     // un aviso que todavía se está preparando en otro hilo ya no debe aparecer
     GENERATION.fetch_add(1, Ordering::SeqCst);
+    crate::popup::close();
     let _ = (|| -> windows::core::Result<()> {
         ToastNotificationManager::History()?.RemoveGroupedTagWithId(&HSTRING::from(TOAST_TAG), &HSTRING::from(TOAST_GROUP), &HSTRING::from(APP_ID))
     })();

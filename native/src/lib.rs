@@ -14,6 +14,8 @@ mod media_keys;
 mod mpris;
 mod notify;
 mod pages;
+#[cfg(windows)]
+mod popup;
 mod shell;
 mod system;
 mod theme;

@@ -1,0 +1,610 @@
+// SwiftTube: la ventanita del escritorio, dibujada por la app. Las notificaciones de windows no dejan cambiar su fondo,
+// así que esta copia su forma y pone detrás de la información la carátula muy desenfocada y teñida con su color.
+// El aviso del panel de notificaciones sigue siendo el de windows (ver notify.rs).
+use std::cell::{Cell, OnceCell};
+use std::ffi::c_void;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+// segundos en pantalla; con el ratón encima no se cierra
+const SECS: f64 = 7.0;
+// medidas a 100% de escala; con otra escala de windows se multiplican
+const WIDTH: f32 = 364.0;
+const HERO: f32 = 180.0;
+const TICK_MS: u32 = 200;
+
+// cada ventanita nueva (o el cierre de la app) sube el número y la anterior se cierra sola
+static CURRENT: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn show(title: String, subtitle: String, cover: Option<PathBuf>, simple: bool) {
+    let id = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = std::thread::Builder::new().name("mochy-popup".into()).spawn(move || run(id, title, subtitle, cover, simple));
+}
+
+pub(crate) fn close() {
+    CURRENT.fetch_add(1, Ordering::SeqCst);
+}
+
+// ---------- el dibujo del fondo ----------
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Rect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl Rect {
+    fn has(&self, x: i32, y: i32) -> bool {
+        x >= self.left && x < self.right && y >= self.top && y < self.bottom
+    }
+}
+
+// dónde va cada cosa, ya en píxeles
+struct Layout {
+    width: i32,
+    height: i32,
+    hero: i32,
+    icon: Rect,
+    app: Rect,
+    close: Rect,
+    thumb: Rect,
+    title: Rect,
+    artist: Rect,
+    bar: Rect,
+    position: Rect,
+    total: Rect,
+    buttons: [Rect; 3],
+}
+
+fn layout(scale: f32, simple: bool) -> Layout {
+    let px = |v: f32| (v * scale).round() as i32;
+    let rect = |x: f32, y: f32, w: f32, h: f32| Rect { left: px(x), top: px(y), right: px(x + w), bottom: px(y + h) };
+    let top = if simple { 0.0 } else { HERO };
+    let text_x = if simple { 84.0 } else { 16.0 };
+    let text_y = top + if simple { 44.0 } else { 38.0 };
+    let bar_y = top + if simple { 108.0 } else { 94.0 };
+    let buttons_y = bar_y + 38.0;
+    let button = |i: f32| {
+        let w = (WIDTH - 32.0 - 16.0) / 3.0;
+        rect(16.0 + i * (w + 8.0), buttons_y, w, 32.0)
+    };
+    Layout {
+        width: px(WIDTH),
+        height: px(buttons_y + 32.0 + 16.0),
+        hero: px(top),
+        icon: rect(16.0, top + 12.0, 16.0, 16.0),
+        app: rect(40.0, top + 10.0, 200.0, 20.0),
+        close: rect(WIDTH - 40.0, top + 6.0, 32.0, 28.0),
+        thumb: rect(16.0, 40.0, 56.0, 56.0),
+        title: rect(text_x, text_y, WIDTH - text_x - 16.0, 22.0),
+        artist: rect(text_x, text_y + 22.0, WIDTH - text_x - 16.0, 20.0),
+        bar: rect(16.0, bar_y, WIDTH - 32.0, 4.0),
+        position: rect(16.0, bar_y + 10.0, 90.0, 18.0),
+        total: rect(WIDTH - 106.0, bar_y + 10.0, 90.0, 18.0),
+        buttons: [button(0.0), button(1.0), button(2.0)],
+    }
+}
+
+type Rgb = [f32; 3];
+
+fn luma(c: Rgb) -> f32 {
+    c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114
+}
+
+// el color de la canción: el promedio de la carátula, donde los píxeles vivos pesan mucho más que los grises y negros
+fn accent(pixels: &[Rgb]) -> Rgb {
+    let mut sum = [0.0f32; 3];
+    let mut total = 0.0f32;
+    for p in pixels {
+        let max = p[0].max(p[1]).max(p[2]);
+        let min = p[0].min(p[1]).min(p[2]);
+        let weight = 1.0 + (max - min) * (max - min) / 400.0;
+        for k in 0..3 {
+            sum[k] += p[k] * weight;
+        }
+        total += weight;
+    }
+    if total <= 0.0 {
+        return [48.0, 48.0, 56.0];
+    }
+    [sum[0] / total, sum[1] / total, sum[2] / total]
+}
+
+// desenfoque de caja en una dirección; tres pasadas en cada dirección se ven como un desenfoque gaussiano
+fn blur_line(src: &[Rgb], dst: &mut [Rgb], start: usize, step: usize, len: usize, radius: usize) {
+    let at = |i: isize| src[start + (i.clamp(0, len as isize - 1) as usize) * step];
+    let r = radius as isize;
+    let mut sum = [0.0f32; 3];
+    for i in -r..=r {
+        let p = at(i);
+        for k in 0..3 {
+            sum[k] += p[k];
+        }
+    }
+    let n = (2 * radius + 1) as f32;
+    for i in 0..len {
+        dst[start + i * step] = [sum[0] / n, sum[1] / n, sum[2] / n];
+        let add = at(i as isize + r + 1);
+        let sub = at(i as isize - r);
+        for k in 0..3 {
+            sum[k] += add[k] - sub[k];
+        }
+    }
+}
+
+fn blur(pixels: &mut Vec<Rgb>, width: usize, height: usize, radius: usize) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let mut other = pixels.clone();
+    for _ in 0..3 {
+        for y in 0..height {
+            blur_line(pixels, &mut other, y * width, 1, width, radius);
+        }
+        for x in 0..width {
+            blur_line(&other, pixels, x, width, height, radius);
+        }
+    }
+}
+
+// el píxel tal como lo quiere windows: 0x00RRGGBB
+fn pack(c: Rgb) -> u32 {
+    let v = |x: f32| x.round().clamp(0.0, 255.0) as u32;
+    (v(c[0]) << 16) | (v(c[1]) << 8) | v(c[2])
+}
+
+fn mix(under: u32, color: Rgb, alpha: f32) -> u32 {
+    let base = [((under >> 16) & 255) as f32, ((under >> 8) & 255) as f32, (under & 255) as f32];
+    pack([
+        base[0] + (color[0] - base[0]) * alpha,
+        base[1] + (color[1] - base[1]) * alpha,
+        base[2] + (color[2] - base[2]) * alpha,
+    ])
+}
+
+fn fill(canvas: &mut [u32], width: i32, r: Rect, color: Rgb, alpha: f32) {
+    for y in r.top.max(0)..r.bottom {
+        for x in r.left.max(0)..r.right.min(width) {
+            if let Some(p) = canvas.get_mut((y * width + x) as usize) {
+                *p = mix(*p, color, alpha);
+            }
+        }
+    }
+}
+
+// pega una imagen rgba con su transparencia
+fn paste(canvas: &mut [u32], width: i32, at: Rect, rgba: &[u8]) {
+    let (w, h) = (at.right - at.left, at.bottom - at.top);
+    if w <= 0 || h <= 0 || rgba.len() < (w * h * 4) as usize {
+        return;
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            if let Some(p) = canvas.get_mut(((at.top + y) * width + at.left + x) as usize) {
+                *p = mix(*p, [rgba[i] as f32, rgba[i + 1] as f32, rgba[i + 2] as f32], rgba[i + 3] as f32 / 255.0);
+            }
+        }
+    }
+}
+
+// arma la imagen de fondo. `art` es la carátula en rgb, recortada al ancho de la ventanita por HERO de alto
+fn compose(l: &Layout, art: Option<&[u8]>, scale: f32) -> Vec<u32> {
+    let width = l.width.max(1) as usize;
+    let height = l.height.max(1) as usize;
+    let art_height = (HERO * scale).round() as usize;
+    let art: Option<Vec<Rgb>> = art
+        .filter(|a| a.len() >= width * art_height * 3 && art_height > 0)
+        .map(|a| a.chunks_exact(3).take(width * art_height).map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).collect());
+    let color = art.as_deref().map(accent).unwrap_or([48.0, 48.0, 56.0]);
+    let hero = (l.hero.max(0) as usize).min(height);
+
+    // debajo de la carátula, la misma imagen reflejada, para que el fondo sea su continuación
+    let info_height = height - hero;
+    let mut info: Vec<Rgb> = Vec::with_capacity(width * info_height);
+    for y in 0..info_height {
+        let period = art_height.max(1) * 2;
+        let m = y % period;
+        let row = if m < art_height { art_height - 1 - m } else { m - art_height };
+        for x in 0..width {
+            info.push(art.as_ref().map_or(color, |a| a[row * width + x]));
+        }
+    }
+    blur(&mut info, width, info_height, (14.0 * scale).round() as usize);
+
+    let mut canvas = Vec::with_capacity(width * height);
+    if let Some(a) = &art {
+        canvas.extend(a.iter().take(width * hero).map(|p| pack(*p)));
+    }
+    canvas.resize(width * hero, pack(color));
+    for p in info {
+        // más saturado, teñido con el color de la canción y sin pasar de cierto brillo para que el texto blanco se lea
+        let gray = luma(p);
+        let mut c = [0.0f32; 3];
+        for k in 0..3 {
+            let vivid = (gray + (p[k] - gray) * 1.25).clamp(0.0, 255.0);
+            c[k] = vivid * 0.68 + color[k] * 0.32;
+        }
+        let dim = (105.0 / luma(c).max(1.0)).min(0.85);
+        canvas.push(pack([c[0] * dim, c[1] * dim, c[2] * dim]));
+    }
+
+    let white = [255.0, 255.0, 255.0];
+    fill(&mut canvas, l.width, l.bar, white, 0.35);
+    for b in l.buttons {
+        fill(&mut canvas, l.width, b, white, 0.18);
+    }
+    canvas
+}
+
+// ---------- la ventana ----------
+
+#[repr(C)]
+struct WndClass {
+    style: u32,
+    wnd_proc: unsafe extern "system" fn(*mut c_void, u32, usize, isize) -> isize,
+    class_extra: i32,
+    window_extra: i32,
+    instance: *mut c_void,
+    icon: *mut c_void,
+    cursor: *mut c_void,
+    background: *mut c_void,
+    menu_name: *const u16,
+    class_name: *const u16,
+}
+
+#[repr(C)]
+struct Msg {
+    hwnd: *mut c_void,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+    time: u32,
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+struct PaintStruct {
+    hdc: *mut c_void,
+    erase: i32,
+    paint: Rect,
+    restore: i32,
+    update: i32,
+    reserved: [u8; 32],
+}
+
+#[repr(C)]
+struct BitmapInfo {
+    size: u32,
+    width: i32,
+    height: i32,
+    planes: u16,
+    bit_count: u16,
+    compression: u32,
+    image_size: u32,
+    x_per_meter: i32,
+    y_per_meter: i32,
+    used: u32,
+    important: u32,
+    colors: [u32; 1],
+}
+
+#[repr(C)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn RegisterClassW(class: *const WndClass) -> u16;
+    fn CreateWindowExW(ex_style: u32, class: *const u16, name: *const u16, style: u32, x: i32, y: i32, width: i32, height: i32, parent: *mut c_void, menu: *mut c_void, instance: *mut c_void, param: *mut c_void) -> *mut c_void;
+    fn DefWindowProcW(hwnd: *mut c_void, message: u32, wparam: usize, lparam: isize) -> isize;
+    fn ShowWindow(hwnd: *mut c_void, command: i32) -> i32;
+    fn DestroyWindow(hwnd: *mut c_void) -> i32;
+    fn GetMessageW(msg: *mut Msg, hwnd: *mut c_void, min: u32, max: u32) -> i32;
+    fn DispatchMessageW(msg: *const Msg) -> isize;
+    fn PostQuitMessage(code: i32);
+    fn SetTimer(hwnd: *mut c_void, id: usize, elapse: u32, callback: *const c_void) -> usize;
+    fn InvalidateRect(hwnd: *mut c_void, rect: *const Rect, erase: i32) -> i32;
+    fn BeginPaint(hwnd: *mut c_void, paint: *mut PaintStruct) -> *mut c_void;
+    fn EndPaint(hwnd: *mut c_void, paint: *const PaintStruct) -> i32;
+    fn SystemParametersInfoW(action: u32, param: u32, data: *mut c_void, ini: u32) -> i32;
+    fn GetCursorPos(point: *mut Point) -> i32;
+    fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
+    fn LoadCursorW(instance: *mut c_void, name: *const u16) -> *mut c_void;
+    fn DrawTextW(hdc: *mut c_void, text: *const u16, len: i32, rect: *mut Rect, format: u32) -> i32;
+    fn FillRect(hdc: *mut c_void, rect: *const Rect, brush: *mut c_void) -> i32;
+    fn GetDpiForSystem() -> u32;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void;
+    fn CreateCompatibleBitmap(hdc: *mut c_void, width: i32, height: i32) -> *mut c_void;
+    fn SelectObject(hdc: *mut c_void, object: *mut c_void) -> *mut c_void;
+    fn DeleteObject(object: *mut c_void) -> i32;
+    fn DeleteDC(hdc: *mut c_void) -> i32;
+    fn BitBlt(dest: *mut c_void, x: i32, y: i32, width: i32, height: i32, src: *mut c_void, src_x: i32, src_y: i32, rop: u32) -> i32;
+    fn SetDIBitsToDevice(hdc: *mut c_void, x: i32, y: i32, width: u32, height: u32, src_x: i32, src_y: i32, start: u32, lines: u32, bits: *const c_void, info: *const BitmapInfo, usage: u32) -> i32;
+    fn CreateFontW(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, out_precision: u32, clip_precision: u32, quality: u32, pitch: u32, face: *const u16) -> *mut c_void;
+    fn SetBkMode(hdc: *mut c_void, mode: i32) -> i32;
+    fn SetTextColor(hdc: *mut c_void, color: u32) -> u32;
+    fn CreateSolidBrush(color: u32) -> *mut c_void;
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    fn SHQueryUserNotificationState(state: *mut i32) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+}
+
+struct State {
+    id: u64,
+    layout: Layout,
+    canvas: Vec<u32>,
+    title: Vec<u16>,
+    artist: Vec<u16>,
+    // normal, grande (título) y para el nombre de la app y los tiempos
+    fonts: [*mut c_void; 3],
+    ticks_left: Cell<i32>,
+}
+
+// cada ventanita vive en su propio hilo, con sus datos
+thread_local! {
+    static STATE: OnceCell<State> = const { OnceCell::new() };
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+// windows escribe los colores al revés que el fondo: 0x00BBGGRR
+const WHITE: u32 = 0x00FF_FFFF;
+const SOFT: u32 = 0x00E4_E4E4;
+
+unsafe fn text(hdc: *mut c_void, font: *mut c_void, color: u32, value: &[u16], mut rect: Rect, align: u32) {
+    // una sola línea, centrada en alto, con puntos suspensivos y sin tratar & como atajo
+    const BASE: u32 = 0x0004 | 0x0020 | 0x0800 | 0x8000;
+    SelectObject(hdc, font);
+    SetTextColor(hdc, color);
+    DrawTextW(hdc, value.as_ptr(), -1, &mut rect, BASE | align);
+}
+
+unsafe fn paint(hwnd: *mut c_void, state: &State) {
+    let l = &state.layout;
+    let mut ps: PaintStruct = std::mem::zeroed();
+    let screen = BeginPaint(hwnd, &mut ps);
+    // se dibuja en memoria y se copia de una vez, para que la barra no parpadee
+    let dc = CreateCompatibleDC(screen);
+    let bitmap = CreateCompatibleBitmap(screen, l.width, l.height);
+    let old = SelectObject(dc, bitmap);
+
+    let info = BitmapInfo {
+        size: 40,
+        width: l.width,
+        // negativo: las filas van de arriba hacia abajo
+        height: -l.height,
+        planes: 1,
+        bit_count: 32,
+        compression: 0,
+        image_size: 0,
+        x_per_meter: 0,
+        y_per_meter: 0,
+        used: 0,
+        important: 0,
+        colors: [0],
+    };
+    SetDIBitsToDevice(dc, 0, 0, l.width as u32, l.height as u32, 0, 0, 0, l.height as u32, state.canvas.as_ptr().cast(), &info, 0);
+
+    let (position, duration) = crate::notify::latest();
+    let part = if duration.is_finite() && duration > 0.0 { (position / duration).clamp(0.0, 1.0) } else { 0.0 };
+    let filled = Rect { right: l.bar.left + ((l.bar.right - l.bar.left) as f64 * part) as i32, ..l.bar };
+    // el azul de la barra de windows
+    let brush = CreateSolidBrush(0x00FF_B000);
+    FillRect(dc, &filled, brush);
+    DeleteObject(brush);
+
+    SetBkMode(dc, 1);
+    let [normal, big, small] = state.fonts;
+    text(dc, small, WHITE, &wide("SwiftTube"), l.app, 0);
+    text(dc, big, SOFT, &wide("\u{00D7}"), l.close, 1);
+    text(dc, big, WHITE, &state.title, l.title, 0);
+    text(dc, normal, SOFT, &state.artist, l.artist, 0);
+    text(dc, small, SOFT, &wide(&crate::notify::clock(position)), l.position, 0);
+    let total = if duration > 0.0 { crate::notify::clock(duration) } else { "--:--".to_string() };
+    text(dc, small, SOFT, &wide(&total), l.total, 2);
+    // en el modo simple los botones llevan icono, ya pegado en el fondo
+    if l.hero > 0 {
+        for (label, rect) in ["Anterior", "Pausa", "Siguiente"].into_iter().zip(l.buttons) {
+            text(dc, normal, WHITE, &wide(label), rect, 1);
+        }
+    }
+
+    BitBlt(screen, 0, 0, l.width, l.height, dc, 0, 0, 0x00CC_0020);
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    EndPaint(hwnd, &ps);
+}
+
+unsafe fn hovered(hwnd: *mut c_void) -> bool {
+    let mut point = Point { x: 0, y: 0 };
+    let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+    GetCursorPos(&mut point) != 0 && GetWindowRect(hwnd, &mut rect) != 0 && rect.has(point.x, point.y)
+}
+
+unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usize, lparam: isize) -> isize {
+    const WM_DESTROY: u32 = 0x0002;
+    const WM_PAINT: u32 = 0x000F;
+    const WM_ERASEBKGND: u32 = 0x0014;
+    const WM_MOUSEACTIVATE: u32 = 0x0021;
+    const WM_TIMER: u32 = 0x0113;
+    const WM_LBUTTONUP: u32 = 0x0202;
+    match message {
+        // pulsar un botón no le quita el foco a lo que estés haciendo
+        WM_MOUSEACTIVATE => 3,
+        WM_ERASEBKGND => 1,
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            0
+        }
+        WM_PAINT => {
+            STATE.with(|s| {
+                if let Some(state) = s.get() {
+                    paint(hwnd, state);
+                }
+            });
+            0
+        }
+        WM_TIMER => {
+            let done = STATE.with(|s| {
+                let Some(state) = s.get() else { return true };
+                if !hovered(hwnd) {
+                    state.ticks_left.set(state.ticks_left.get() - 1);
+                }
+                state.ticks_left.get() <= 0 || CURRENT.load(Ordering::SeqCst) != state.id
+            });
+            if done {
+                DestroyWindow(hwnd);
+            } else {
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            use crate::media_keys::{push, MediaKey};
+            let x = (lparam & 0xFFFF) as u16 as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as u16 as i16 as i32;
+            let close = STATE.with(|s| {
+                let Some(state) = s.get() else { return false };
+                let l = &state.layout;
+                for (key, rect) in [MediaKey::NoticePrevious, MediaKey::NoticePlayPause, MediaKey::NoticeNext].into_iter().zip(l.buttons) {
+                    if rect.has(x, y) {
+                        push(key);
+                        // tras pulsar un botón se queda unos segundos más
+                        state.ticks_left.set((SECS * 1000.0) as i32 / TICK_MS as i32);
+                    }
+                }
+                l.close.has(x, y)
+            });
+            if close {
+                DestroyWindow(hwnd);
+            }
+            0
+        }
+        _ => DefWindowProcW(hwnd, message, wparam, lparam),
+    }
+}
+
+fn run(id: u64, title: String, subtitle: String, cover: Option<PathBuf>, simple: bool) {
+    // como los avisos de windows: nada encima de un juego o video a pantalla completa, ni en una presentación
+    let mut busy = 0;
+    if unsafe { SHQueryUserNotificationState(&mut busy) } == 0 && (2..=4).contains(&busy) {
+        return;
+    }
+    let scale = (unsafe { GetDpiForSystem() } as f32 / 96.0).clamp(1.0, 4.0);
+    let l = layout(scale, simple);
+    let art = cover.as_deref().and_then(|path| crate::notify::load_art(path, l.width as u32, (HERO * scale).round() as u32));
+    let mut canvas = compose(&l, art.as_deref(), scale);
+
+    if let Some(rgba) = crate::notify::load_icon(include_bytes!("aviso-nota.png"), (l.icon.right - l.icon.left) as u32) {
+        paste(&mut canvas, l.width, l.icon, &rgba);
+    }
+    if simple {
+        let size = l.thumb.right - l.thumb.left;
+        if let Some(rgb) = cover.as_deref().and_then(|path| crate::notify::load_art(path, size as u32, size as u32)) {
+            let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            paste(&mut canvas, l.width, l.thumb, &rgba);
+        }
+        let icons: [&[u8]; 3] = [include_bytes!("icono-anterior.png"), include_bytes!("icono-pausa.png"), include_bytes!("icono-siguiente.png")];
+        for (bytes, b) in icons.into_iter().zip(l.buttons) {
+            let size = (16.0 * scale).round() as i32;
+            let (left, top) = ((b.left + b.right - size) / 2, (b.top + b.bottom - size) / 2);
+            if let Some(rgba) = crate::notify::load_icon(bytes, size as u32) {
+                paste(&mut canvas, l.width, Rect { left, top, right: left + size, bottom: top + size }, &rgba);
+            }
+        }
+    }
+
+    // mientras se preparaba pudo empezar otra canción
+    if CURRENT.load(Ordering::SeqCst) != id {
+        return;
+    }
+
+    let face = wide("Segoe UI");
+    let font = |size: f32, weight: i32| unsafe { CreateFontW(-(size * scale).round() as i32, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr()) };
+    let fonts = [font(14.0, 400), font(16.0, 600), font(12.0, 400)];
+    let (width, height) = (l.width, l.height);
+    let margin = (12.0 * scale).round() as i32;
+    STATE.with(|s| {
+        let _ = s.set(State {
+            id,
+            layout: l,
+            canvas,
+            title: wide(&title),
+            artist: wide(&subtitle),
+            fonts,
+            ticks_left: Cell::new((SECS * 1000.0) as i32 / TICK_MS as i32),
+        });
+    });
+
+    unsafe {
+        let instance = GetModuleHandleW(std::ptr::null());
+        let class_name = wide("SwiftTubeAviso");
+        let class = WndClass {
+            style: 0,
+            wnd_proc,
+            class_extra: 0,
+            window_extra: 0,
+            instance,
+            icon: std::ptr::null_mut(),
+            // 32512 es la flecha normal
+            cursor: LoadCursorW(std::ptr::null_mut(), 32512 as *const u16),
+            background: std::ptr::null_mut(),
+            menu_name: std::ptr::null(),
+            class_name: class_name.as_ptr(),
+        };
+        // la segunda vez la clase ya está registrada y esto no hace nada
+        RegisterClassW(&class);
+
+        // abajo a la derecha, sobre la barra de tareas
+        let mut area = Rect { left: 0, top: 0, right: 1280, bottom: 720 };
+        SystemParametersInfoW(0x0030, 0, (&mut area as *mut Rect).cast(), 0);
+        // siempre encima, fuera de la barra de tareas y sin tomar el foco
+        const EX_STYLE: u32 = 0x0000_0008 | 0x0000_0080 | 0x0800_0000;
+        let hwnd = CreateWindowExW(
+            EX_STYLE,
+            class_name.as_ptr(),
+            class_name.as_ptr(),
+            0x8000_0000,
+            area.right - width - margin,
+            area.bottom - height - margin,
+            width,
+            height,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            instance,
+            std::ptr::null_mut(),
+        );
+        if !hwnd.is_null() {
+            ShowWindow(hwnd, 4);
+            SetTimer(hwnd, 1, TICK_MS, std::ptr::null());
+            let mut msg: Msg = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&msg);
+            }
+        }
+        for f in fonts {
+            DeleteObject(f);
+        }
+    }
+}
