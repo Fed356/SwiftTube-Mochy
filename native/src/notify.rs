@@ -51,7 +51,12 @@ const TOAST_GROUP: &str = "swifttube";
 // dónde va la carátula: "appLogoOverride" es el cuadrito de al lado del texto (aviso bajito),
 // "hero" es la imagen grande de arriba a todo lo ancho (aviso alto)
 #[cfg(target_os = "windows")]
-const COVER_PLACEMENT: &str = "appLogoOverride";
+const COVER_PLACEMENT: &str = "hero";
+
+// tamaño en píxeles de los iconos de los botones: windows los dibuja a su tamaño real, así que uno de 64 px
+// vuelve el botón altísimo y deja un hueco grande debajo. Con 24 el botón queda compacto; si se ven chicos, sube este número
+#[cfg(target_os = "windows")]
+const BUTTON_ICON_PX: u32 = 24;
 
 // cada aviso nuevo sube este contador; si cuando termina de bajar la carátula ya empezó otra canción, se descarta
 #[cfg(target_os = "windows")]
@@ -134,7 +139,7 @@ fn save_button_icon(name: &str, bytes: &[u8]) -> Option<std::path::PathBuf> {
     let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("SwiftTube");
     std::fs::create_dir_all(&dir).ok()?;
     let path = dir.join(name);
-    std::fs::write(&path, bytes).ok()?;
+    image::load_from_memory(bytes).ok()?.resize(BUTTON_ICON_PX, BUTTON_ICON_PX, image::imageops::FilterType::Lanczos3).save(&path).ok()?;
     Some(path)
 }
 
