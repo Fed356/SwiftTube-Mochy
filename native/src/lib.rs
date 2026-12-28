@@ -8,6 +8,8 @@ mod i18n;
 #[cfg(target_os = "linux")]
 mod gnome_panel;
 mod images;
+#[cfg(windows)]
+mod media_keys;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod notify;
@@ -681,6 +683,12 @@ impl Running {
         let text = gfx::TextSystem::new_fast(wake.clone());
         let mut renderer = gfx::Renderer::new(&gpu, &text);
         let shell = shell::Shell::new(&gpu, &mut renderer, wake)?;
+        #[cfg(windows)]
+        let shell = {
+            let mut shell = shell;
+            shell.start_media_keys();
+            shell
+        };
         #[cfg(target_os = "linux")]
         let shell = {
             let mut shell = shell;

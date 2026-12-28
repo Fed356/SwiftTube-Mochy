@@ -231,6 +231,8 @@ pub struct Shell {
     images: Images,
     #[cfg(target_os = "linux")]
     mpris: mpris_bridge::MprisState,
+    #[cfg(windows)]
+    media_keys: Option<std::sync::mpsc::Receiver<crate::media_keys::MediaKey>>,
     #[cfg(target_os = "linux")]
     tray: tray_bridge::TrayState,
 }
@@ -419,6 +421,8 @@ impl Shell {
             images: Images::default(),
             #[cfg(target_os = "linux")]
             mpris: mpris_bridge::MprisState::default(),
+            #[cfg(windows)]
+            media_keys: None,
             #[cfg(target_os = "linux")]
             tray: tray_bridge::TrayState::default(),
         })
@@ -521,6 +525,8 @@ impl Shell {
         self.skin_art.sync(gpu, renderer, skin, dancer_on);
         #[cfg(target_os = "linux")]
         self.poll_mpris();
+        #[cfg(windows)]
+        self.poll_media_keys();
         #[cfg(target_os = "linux")]
         self.poll_tray();
         // compile the full player's warp and lyrics bloom shaders only once they're actually needed
@@ -847,10 +853,36 @@ impl Shell {
         }
     }
 
+    #[cfg(windows)]
+    pub fn start_media_keys(&mut self) {
+        self.media_keys = Some(crate::media_keys::start(self.wake.clone()));
+    }
+
+    // ejecuta las teclas multimedia pulsadas desde el último cuadro
+    #[cfg(windows)]
+    fn poll_media_keys(&mut self) {
+        use crate::media_keys::MediaKey;
+        let Some(rx) = &self.media_keys else { return };
+        let keys: Vec<MediaKey> = rx.try_iter().collect();
+        for key in keys {
+            if self.profiles.gate {
+                continue;
+            }
+            match key {
+                MediaKey::Previous => self.previous(),
+                MediaKey::Next => self.next(),
+                MediaKey::PlayPause => self.toggle_play(),
+                MediaKey::Stop => self.stop_playback(),
+            }
+        }
+    }
+
     // keeps the music going while the window is hidden, taking the backend's answers and the player's news with nothing drawn
     pub fn background(&mut self, time: f32) {
         #[cfg(target_os = "linux")]
         self.poll_mpris();
+        #[cfg(windows)]
+        self.poll_media_keys();
         #[cfg(target_os = "linux")]
         self.poll_tray();
         let replies: Vec<Reply> = self.backend.replies().collect();
