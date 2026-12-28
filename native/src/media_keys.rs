@@ -45,6 +45,8 @@ pub enum MediaKey {
     NoticePrevious,
     NoticePlayPause,
     NoticeNext,
+    // la barra de la ventanita: a qué parte de la canción saltar, de 0 a 1
+    NoticeSeek(f64),
 }
 
 // el código virtual de windows de cada tecla

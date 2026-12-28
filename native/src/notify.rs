@@ -170,6 +170,14 @@ pub(crate) fn latest() -> (f64, f64) {
     LATEST.lock().map(|l| *l).unwrap_or((0.0, 0.0))
 }
 
+// al soltar la barra de la ventanita se apunta ya el tiempo nuevo, para que no vuelva atrás mientras el reproductor salta
+#[cfg(target_os = "windows")]
+pub(crate) fn set_position(part: f64) {
+    if let Ok(mut latest) = LATEST.lock() {
+        latest.0 = latest.1 * part;
+    }
+}
+
 // la carátula en rgb, recortada para llenar ese tamaño
 #[cfg(target_os = "windows")]
 pub(crate) fn load_art(path: &std::path::Path, width: u32, height: u32) -> Option<Vec<u8>> {

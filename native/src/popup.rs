@@ -320,6 +320,10 @@ extern "system" {
     fn DrawTextW(hdc: *mut c_void, text: *const u16, len: i32, rect: *mut Rect, format: u32) -> i32;
     fn FillRect(hdc: *mut c_void, rect: *const Rect, brush: *mut c_void) -> i32;
     fn GetDpiForSystem() -> u32;
+    fn SetCapture(hwnd: *mut c_void) -> *mut c_void;
+    fn ReleaseCapture() -> i32;
+    fn GetAsyncKeyState(key: i32) -> i16;
+    fn GetSystemMetrics(index: i32) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -335,6 +339,8 @@ extern "system" {
     fn SetBkMode(hdc: *mut c_void, mode: i32) -> i32;
     fn SetTextColor(hdc: *mut c_void, color: u32) -> u32;
     fn CreateSolidBrush(color: u32) -> *mut c_void;
+    fn GetStockObject(index: i32) -> *mut c_void;
+    fn Ellipse(hdc: *mut c_void, left: i32, top: i32, right: i32, bottom: i32) -> i32;
 }
 
 #[link(name = "shell32")]
@@ -356,6 +362,27 @@ struct State {
     // normal, grande (título) y para el nombre de la app y los tiempos
     fonts: [*mut c_void; 3],
     ticks_left: Cell<i32>,
+    // mientras se arrastra la barra: la parte de la canción donde va el ratón, de 0 a 1
+    drag: Cell<Option<f64>>,
+}
+
+impl State {
+    fn part_at(&self, x: i32) -> f64 {
+        let bar = self.layout.bar;
+        ((x - bar.left) as f64 / (bar.right - bar.left).max(1) as f64).clamp(0.0, 1.0)
+    }
+
+    fn keep_open(&self) {
+        self.ticks_left.set((SECS * 1000.0) as i32 / TICK_MS as i32);
+    }
+
+    // suelta la barra y le pide al reproductor que salte ahí
+    fn drop_bar(&self, part: f64) {
+        self.drag.set(None);
+        self.keep_open();
+        crate::notify::set_position(part);
+        crate::media_keys::push(crate::media_keys::MediaKey::NoticeSeek(part));
+    }
 }
 
 // cada ventanita vive en su propio hilo, con sus datos
@@ -405,13 +432,29 @@ unsafe fn paint(hwnd: *mut c_void, state: &State) {
     };
     SetDIBitsToDevice(dc, 0, 0, l.width as u32, l.height as u32, 0, 0, 0, l.height as u32, state.canvas.as_ptr().cast(), &info, 0);
 
-    let (position, duration) = crate::notify::latest();
-    let part = if duration.is_finite() && duration > 0.0 { (position / duration).clamp(0.0, 1.0) } else { 0.0 };
+    let (mut position, duration) = crate::notify::latest();
+    let mut part = if duration.is_finite() && duration > 0.0 { (position / duration).clamp(0.0, 1.0) } else { 0.0 };
+    if let Some(dragged) = state.drag.get() {
+        part = dragged;
+        position = dragged * duration;
+    }
     let filled = Rect { right: l.bar.left + ((l.bar.right - l.bar.left) as f64 * part) as i32, ..l.bar };
     // el azul de la barra de windows
     let brush = CreateSolidBrush(0x00FF_B000);
     FillRect(dc, &filled, brush);
     DeleteObject(brush);
+
+    // la bolita que se arrastra
+    let radius = (l.bar.bottom - l.bar.top) * 3 / 2;
+    let middle = (l.bar.top + l.bar.bottom) / 2;
+    let knob = CreateSolidBrush(WHITE);
+    let old_brush = SelectObject(dc, knob);
+    // 8 es "sin borde"
+    let old_pen = SelectObject(dc, GetStockObject(8));
+    Ellipse(dc, filled.right - radius, middle - radius, filled.right + radius + 1, middle + radius + 1);
+    SelectObject(dc, old_pen);
+    SelectObject(dc, old_brush);
+    DeleteObject(knob);
 
     SetBkMode(dc, 1);
     let [normal, big, small] = state.fonts;
@@ -442,13 +485,31 @@ unsafe fn hovered(hwnd: *mut c_void) -> bool {
     GetCursorPos(&mut point) != 0 && GetWindowRect(hwnd, &mut rect) != 0 && rect.has(point.x, point.y)
 }
 
+// el ratón en coordenadas de la ventanita, aunque esté fuera de ella
+unsafe fn cursor_x(hwnd: *mut c_void) -> Option<i32> {
+    let mut point = Point { x: 0, y: 0 };
+    let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+    (GetCursorPos(&mut point) != 0 && GetWindowRect(hwnd, &mut rect) != 0).then(|| point.x - rect.left)
+}
+
+// el botón principal del ratón sigue apretado (23: los botones están intercambiados)
+unsafe fn button_down() -> bool {
+    let key = if GetSystemMetrics(23) != 0 { 0x02 } else { 0x01 };
+    GetAsyncKeyState(key) < 0
+}
+
 unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usize, lparam: isize) -> isize {
     const WM_DESTROY: u32 = 0x0002;
     const WM_PAINT: u32 = 0x000F;
     const WM_ERASEBKGND: u32 = 0x0014;
     const WM_MOUSEACTIVATE: u32 = 0x0021;
     const WM_TIMER: u32 = 0x0113;
+    const WM_MOUSEMOVE: u32 = 0x0200;
+    const WM_LBUTTONDOWN: u32 = 0x0201;
     const WM_LBUTTONUP: u32 = 0x0202;
+    // dónde pasó el clic, dentro de la ventanita
+    let x = (lparam & 0xFFFF) as u16 as i16 as i32;
+    let y = ((lparam >> 16) & 0xFFFF) as u16 as i16 as i32;
     match message {
         // pulsar un botón no le quita el foco a lo que estés haciendo
         WM_MOUSEACTIVATE => 3,
@@ -468,7 +529,17 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
         WM_TIMER => {
             let done = STATE.with(|s| {
                 let Some(state) = s.get() else { return true };
-                if !hovered(hwnd) {
+                if state.drag.get().is_some() {
+                    // si se soltó fuera de la ventanita, windows no avisa: se mira aquí
+                    if let Some(at) = cursor_x(hwnd).map(|x| state.part_at(x)) {
+                        if button_down() {
+                            state.drag.set(Some(at));
+                        } else {
+                            ReleaseCapture();
+                            state.drop_bar(at);
+                        }
+                    }
+                } else if !hovered(hwnd) {
                     state.ticks_left.set(state.ticks_left.get() - 1);
                 }
                 state.ticks_left.get() <= 0 || CURRENT.load(Ordering::SeqCst) != state.id
@@ -480,10 +551,44 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
             }
             0
         }
+        WM_LBUTTONDOWN => {
+            STATE.with(|s| {
+                let Some(state) = s.get() else { return };
+                let bar = state.layout.bar;
+                // la zona para agarrarla es más alta que la barra
+                let extra = (bar.bottom - bar.top) * 3;
+                let grab = Rect { left: bar.left - extra, top: bar.top - extra, right: bar.right + extra, bottom: bar.bottom + extra };
+                if grab.has(x, y) && crate::notify::latest().1 > 0.0 {
+                    SetCapture(hwnd);
+                    state.drag.set(Some(state.part_at(x)));
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                }
+            });
+            0
+        }
+        WM_MOUSEMOVE => {
+            STATE.with(|s| {
+                let Some(state) = s.get() else { return };
+                if state.drag.get().is_some() {
+                    state.drag.set(Some(state.part_at(x)));
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                }
+            });
+            0
+        }
         WM_LBUTTONUP => {
             use crate::media_keys::{push, MediaKey};
-            let x = (lparam & 0xFFFF) as u16 as i16 as i32;
-            let y = ((lparam >> 16) & 0xFFFF) as u16 as i16 as i32;
+            let dragged = STATE.with(|s| {
+                let Some(state) = s.get().filter(|state| state.drag.get().is_some()) else { return false };
+                ReleaseCapture();
+                state.drop_bar(state.part_at(x));
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+                true
+            });
+            // soltar la barra encima de un botón no lo pulsa
+            if dragged {
+                return 0;
+            }
             let close = STATE.with(|s| {
                 let Some(state) = s.get() else { return false };
                 let l = &state.layout;
@@ -491,7 +596,7 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
                     if rect.has(x, y) {
                         push(key);
                         // tras pulsar un botón se queda unos segundos más
-                        state.ticks_left.set((SECS * 1000.0) as i32 / TICK_MS as i32);
+                        state.keep_open();
                     }
                 }
                 l.close.has(x, y)
@@ -554,6 +659,7 @@ fn run(id: u64, title: String, subtitle: String, cover: Option<PathBuf>, simple:
             artist: wide(&subtitle),
             fonts,
             ticks_left: Cell::new((SECS * 1000.0) as i32 / TICK_MS as i32),
+            drag: Cell::new(None),
         });
     });
 

@@ -887,6 +887,11 @@ impl Shell {
                 MediaKey::Next => self.next(),
                 MediaKey::PlayPause => self.toggle_play(),
                 MediaKey::Stop => self.stop_playback(),
+                MediaKey::NoticeSeek(at) => {
+                    if self.duration() > 0.0 {
+                        self.seek(at * self.duration());
+                    }
+                }
                 // windows quita el aviso al pulsar un botón, así que se vuelve a poner en el panel, sin ventanita;
                 // si la canción cambia, el aviso de canción nueva lo actualiza en su lugar
                 MediaKey::NoticePrevious | MediaKey::NoticePlayPause | MediaKey::NoticeNext => {
