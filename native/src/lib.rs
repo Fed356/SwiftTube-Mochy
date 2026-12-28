@@ -10,6 +10,7 @@ mod gnome_panel;
 mod images;
 #[cfg(target_os = "linux")]
 mod mpris;
+mod notify;
 mod pages;
 mod shell;
 mod system;
