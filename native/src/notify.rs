@@ -41,6 +41,25 @@ pub(crate) fn song_changed(title: &str, subtitle: &str, _cover: &str) {
 #[cfg(target_os = "windows")]
 const APP_ID: &str = "SwiftTube.Mochy";
 
+// todos los avisos llevan la misma etiqueta y grupo: un aviso nuevo reemplaza al anterior en su lugar,
+// en la ventanita y en el panel, en vez de borrarlo y apilar otro
+#[cfg(target_os = "windows")]
+const TOAST_TAG: &str = "cancion-actual";
+#[cfg(target_os = "windows")]
+const TOAST_GROUP: &str = "swifttube";
+
+// dónde va la carátula: "appLogoOverride" es el cuadrito de al lado del texto (aviso bajito),
+// "hero" es la imagen grande de arriba a todo lo ancho (aviso alto)
+#[cfg(target_os = "windows")]
+const COVER_PLACEMENT: &str = "appLogoOverride";
+
+// cada aviso nuevo sube este contador; si cuando termina de bajar la carátula ya empezó otra canción, se descarta
+#[cfg(target_os = "windows")]
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+// una canción nueva pide ventanita; si antes de mostrarse llega un refresco silencioso, la ventanita no se pierde
+#[cfg(target_os = "windows")]
+static POPUP_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 // windows solo muestra el nombre "SwiftTube" si ese identificador está registrado para el usuario
 #[cfg(target_os = "windows")]
 fn register_app() {
@@ -76,7 +95,7 @@ fn save_icon() -> Option<std::path::PathBuf> {
 
 // el aviso solo acepta imágenes guardadas en disco, así que la carátula se baja y se guarda como png
 #[cfg(target_os = "windows")]
-fn save_cover(url: &str) -> Option<std::path::PathBuf> {
+fn save_cover(url: &str, generation: u64) -> Option<std::path::PathBuf> {
     let bytes = if url.starts_with("http") {
         // las carátulas de google vienen pequeñas: se pide una más grande
         let url = match url.rfind("=w") {
@@ -94,8 +113,18 @@ fn save_cover(url: &str) -> Option<std::path::PathBuf> {
     };
     let dir = std::env::temp_dir().join("swifttube-aviso");
     std::fs::create_dir_all(&dir).ok()?;
-    let path = dir.join("caratula.png");
+    // un archivo por aviso, para que el aviso viejo no cambie de carátula cuando se guarda la nueva
+    let path = dir.join(format!("caratula-{generation}.png"));
     image::load_from_memory(&bytes).ok()?.save(&path).ok()?;
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let old = name.strip_prefix("caratula-").and_then(|n| n.strip_suffix(".png")).and_then(|n| n.parse::<u64>().ok());
+            if old.is_some_and(|n| n + 3 <= generation) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
     Some(path)
 }
 
@@ -109,9 +138,39 @@ fn save_button_icon(name: &str, bytes: &[u8]) -> Option<std::path::PathBuf> {
     Some(path)
 }
 
+// 83.4 segundos -> "01:23"
+#[cfg(target_os = "windows")]
+fn clock(secs: f64) -> String {
+    let total = if secs.is_finite() && secs > 0.0 { secs as u64 } else { 0 };
+    format!("{:02}:{:02}", total / 60, total % 60)
+}
+
+// lo que dice la barra del aviso: cuánto lleva (0 a 1), el total a la derecha y el tiempo actual abajo a la izquierda,
+// como "01:20 ... 02:39" debajo de la línea en el reproductor de Android
+#[cfg(target_os = "windows")]
+fn progress_texts(position: f64, duration: f64) -> (String, String, String) {
+    let value = if duration.is_finite() && duration > 0.0 { (position / duration).clamp(0.0, 1.0) } else { 0.0 };
+    let total = if duration.is_finite() && duration > 0.0 { clock(duration) } else { "--:--".to_string() };
+    (format!("{value:.3}"), total, clock(position))
+}
+
+// los datos que llenan la barra; el aviso nace con ellos y después se actualizan sin volver a mostrarlo
+#[cfg(target_os = "windows")]
+fn progress_data(position: f64, duration: f64) -> windows::core::Result<windows::UI::Notifications::NotificationData> {
+    use windows::core::HSTRING;
+    use windows::UI::Notifications::NotificationData;
+    let data = NotificationData::new()?;
+    let values = data.Values()?;
+    let (value, total, status) = progress_texts(position, duration);
+    values.Insert(&HSTRING::from("pv"), &HSTRING::from(value))?;
+    values.Insert(&HSTRING::from("ptotal"), &HSTRING::from(total))?;
+    values.Insert(&HSTRING::from("pstatus"), &HSTRING::from(status))?;
+    Ok(data)
+}
+
 // el aviso se arma a mano porque la librería anterior no permite botones con icono
 #[cfg(target_os = "windows")]
-fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>) -> windows::core::Result<()> {
+fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>, popup: bool, position: f64, duration: f64) -> windows::core::Result<()> {
     use windows::core::{IInspectable, Interface, HSTRING};
     use windows::Data::Xml::Dom::{XmlDocument, XmlElement};
     use windows::Foundation::TypedEventHandler;
@@ -131,13 +190,15 @@ fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>) ->
     let visual = element("visual", &[])?;
     let binding = element("binding", &[("template", "ToastGeneric")])?;
     if let Some(path) = cover {
-        binding.AppendChild(&element("image", &[("placement", "hero"), ("src", &file(&path))])?)?;
+        binding.AppendChild(&element("image", &[("placement", COVER_PLACEMENT), ("src", &file(&path))])?)?;
     }
     for line in [title, subtitle] {
         let text = element("text", &[])?;
         text.SetInnerText(&HSTRING::from(line))?;
         binding.AppendChild(&text)?;
     }
+    // la línea de progreso va entre el texto y los botones; sus valores se actualizan mientras suena
+    binding.AppendChild(&element("progress", &[("value", "{pv}"), ("valueStringOverride", "{ptotal}"), ("status", "{pstatus}")])?)?;
     visual.AppendChild(&binding)?;
     toast.AppendChild(&visual)?;
     toast.AppendChild(&element("audio", &[("silent", "true")])?)?;
@@ -162,6 +223,7 @@ fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>) ->
     doc.AppendChild(&toast)?;
 
     let notification = ToastNotification::CreateToastNotification(&doc)?;
+    notification.SetData(&progress_data(position, duration)?)?;
     notification.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(|_, args| {
         use crate::media_keys::{push, MediaKey};
         let args: &Option<IInspectable> = &args;
@@ -171,34 +233,104 @@ fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>) ->
             .and_then(|a| a.Arguments().ok())
             .map(|a| a.to_string());
         match action.as_deref() {
-            Some("anterior") => push(MediaKey::Previous),
+            Some("anterior") => push(MediaKey::NoticePrevious),
             Some("pausa") => push(MediaKey::NoticePlayPause),
-            Some("siguiente") => push(MediaKey::Next),
+            Some("siguiente") => push(MediaKey::NoticeNext),
             _ => {}
         }
         Ok(())
     }))?;
 
+    // misma etiqueta y grupo que el aviso anterior: windows lo reemplaza en el panel en vez de apilar otro
+    let _ = notification.SetTag(&HSTRING::from(TOAST_TAG));
+    let _ = notification.SetGroup(&HSTRING::from(TOAST_GROUP));
+    // un refresco (después de pulsar un botón) vuelve al panel sin saltar otra vez como ventanita
+    let _ = notification.SetSuppressPopup(!popup);
+
     let app_id = HSTRING::from(APP_ID);
-    // se borran los avisos anteriores para que en la bandeja quede solo el último
-    if let Ok(history) = ToastNotificationManager::History() {
-        let _ = history.ClearWithId(&app_id);
-    }
     ToastNotificationManager::CreateToastNotifierWithId(&app_id)?.Show(&notification)?;
     std::thread::sleep(std::time::Duration::from_millis(10));
     Ok(())
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) fn song_changed(title: &str, subtitle: &str, cover: &str) {
+fn post(title: &str, subtitle: &str, cover: &str, popup: bool, position: f64, duration: f64) {
+    use std::sync::atomic::Ordering;
+    if popup {
+        POPUP_PENDING.store(true, Ordering::SeqCst);
+    }
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let title = title.to_string();
     let subtitle = subtitle.to_string();
     let cover = cover.to_string();
     let _ = std::thread::Builder::new().name("mochy-notify".into()).spawn(move || {
         register_app();
-        // la carátula va arriba, a lo ancho; si no se puede obtener, el aviso sale solo con el texto
-        let _ = show_toast(&title, &subtitle, save_cover(&cover));
+        // si no se puede obtener la carátula, el aviso sale solo con el texto
+        let cover = save_cover(&cover, generation);
+        // mientras se bajaba la carátula pudo empezar otra canción: este aviso ya quedó viejo y no se muestra
+        if GENERATION.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let popup = POPUP_PENDING.swap(false, Ordering::SeqCst);
+        let _ = show_toast(&title, &subtitle, cover, popup, position, duration);
     });
+}
+
+// una canción nueva: el aviso se actualiza en su lugar y salta como ventanita
+#[cfg(target_os = "windows")]
+pub(crate) fn song_changed(title: &str, subtitle: &str, cover: &str) {
+    post(title, subtitle, cover, true, 0.0, 0.0);
+}
+
+// vuelve a poner el aviso en el panel sin ventanita, porque windows lo quita al pulsar uno de sus botones
+#[cfg(target_os = "windows")]
+pub(crate) fn refresh(title: &str, subtitle: &str, cover: &str, position: f64, duration: f64) {
+    post(title, subtitle, cover, false, position, duration);
+}
+
+// mueve la línea de progreso del aviso que ya está en el panel, como mucho una vez por segundo y desde un hilo aparte
+#[cfg(target_os = "windows")]
+pub(crate) fn progress(position: f64, duration: f64) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{mpsc, Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    use windows::core::HSTRING;
+    use windows::UI::Notifications::ToastNotificationManager;
+
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    static SEQUENCE: AtomicU32 = AtomicU32::new(1);
+    static WORKER: OnceLock<Option<mpsc::Sender<(f64, f64)>>> = OnceLock::new();
+
+    if let Ok(mut last) = LAST.lock() {
+        if last.is_some_and(|at| at.elapsed() < Duration::from_millis(950)) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    let tx = WORKER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<(f64, f64)>();
+        std::thread::Builder::new()
+            .name("mochy-notify-progress".into())
+            .spawn(move || {
+                while let Ok(mut latest) = rx.recv() {
+                    while let Ok(newer) = rx.try_recv() {
+                        latest = newer;
+                    }
+                    let _ = (|| -> windows::core::Result<()> {
+                        let data = progress_data(latest.0, latest.1)?;
+                        // windows ignora una actualización cuyo número no sea mayor que la anterior
+                        data.SetSequenceNumber(SEQUENCE.fetch_add(1, Ordering::SeqCst))?;
+                        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))?.UpdateWithTagAndGroup(&data, &HSTRING::from(TOAST_TAG), &HSTRING::from(TOAST_GROUP))?;
+                        Ok(())
+                    })();
+                }
+            })
+            .ok()
+            .map(|_| tx)
+    });
+    if let Some(tx) = tx {
+        let _ = tx.send((position, duration));
+    }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]

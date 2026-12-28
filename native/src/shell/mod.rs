@@ -858,10 +858,24 @@ impl Shell {
         self.media_keys = Some(crate::media_keys::start(self.wake.clone()));
     }
 
+    #[cfg(windows)]
+    fn song_notifications_on(&self) -> bool {
+        settings_prefs::song_notifications_enabled(&self.settings)
+    }
+
+    // mientras suena y la ventana no se ve, la línea de progreso del aviso avanza con la canción
+    #[cfg(windows)]
+    fn tick_notice_progress(&self) {
+        if self.hidden && self.playing() && self.song_notifications_on() {
+            crate::notify::progress(self.position(), self.duration());
+        }
+    }
+
     // ejecuta las teclas multimedia pulsadas desde el último cuadro
     #[cfg(windows)]
     fn poll_media_keys(&mut self) {
         use crate::media_keys::MediaKey;
+        self.tick_notice_progress();
         let Some(rx) = &self.media_keys else { return };
         let keys: Vec<MediaKey> = rx.try_iter().collect();
         for key in keys {
@@ -873,11 +887,18 @@ impl Shell {
                 MediaKey::Next => self.next(),
                 MediaKey::PlayPause => self.toggle_play(),
                 MediaKey::Stop => self.stop_playback(),
-                MediaKey::NoticePlayPause => {
-                    self.toggle_play();
-                    // windows quita el aviso al pulsar un botón, así que se vuelve a mandar
-                    if let Some(song) = &self.current {
-                        crate::notify::song_changed(&song.title, &song.artist_names(), &song.thumbnail);
+                // windows quita el aviso al pulsar un botón, así que se vuelve a poner en el panel, sin ventanita;
+                // si la canción cambia, el aviso de canción nueva lo actualiza en su lugar
+                MediaKey::NoticePrevious | MediaKey::NoticePlayPause | MediaKey::NoticeNext => {
+                    match key {
+                        MediaKey::NoticePrevious => self.previous(),
+                        MediaKey::NoticeNext => self.next(),
+                        _ => self.toggle_play(),
+                    }
+                    if self.song_notifications_on() {
+                        if let Some(song) = &self.current {
+                            crate::notify::refresh(&song.title, &song.artist_names(), &song.thumbnail, self.position(), self.duration());
+                        }
                     }
                 }
             }

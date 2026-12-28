@@ -41,8 +41,10 @@ pub enum MediaKey {
     Next,
     PlayPause,
     Stop,
-    // el botón de pausa de la notificación
+    // los botones de la notificación
+    NoticePrevious,
     NoticePlayPause,
+    NoticeNext,
 }
 
 // el código virtual de windows de cada tecla
