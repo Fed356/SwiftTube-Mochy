@@ -4,7 +4,11 @@
 // mantiene su conexión de d-bus fuera del hilo que dibuja la ventana.
 
 #[cfg(target_os = "linux")]
-pub(crate) fn song_changed(title: &str, subtitle: &str, _cover: &str) {
+pub(crate) fn song_changed(title: &str, subtitle: &str, _cover: &str, popup: bool, _simple: bool) {
+    // en Linux solo existe la ventanita; sin ella no hay nada que mostrar
+    if !popup {
+        return;
+    }
     let title = title.to_string();
     let subtitle = subtitle.to_string();
     let _ = std::thread::Builder::new().name("mochy-notify".into()).spawn(move || {
@@ -48,17 +52,9 @@ const TOAST_TAG: &str = "cancion-actual";
 #[cfg(target_os = "windows")]
 const TOAST_GROUP: &str = "swifttube";
 
-// dónde va la carátula: "appLogoOverride" es el cuadrito de al lado del texto (aviso bajito),
-// "hero" es la imagen grande de arriba a todo lo ancho (aviso alto)
-#[cfg(target_os = "windows")]
-const COVER_PLACEMENT: &str = "hero";
-
-// botones con icono (true) o con texto (false). windows convierte los botones con icono en botones altos y no deja
-// cambiarles la altura; los botones de texto salen de altura normal. Para volver a los iconos, pon true
-#[cfg(target_os = "windows")]
-const ICON_BUTTONS: bool = false;
-
-// tamaño en píxeles de los iconos cuando ICON_BUTTONS es true (windows recomienda 16)
+// el aviso tiene dos formas. Normal: carátula grande arriba a todo lo ancho y botones de texto (de altura normal).
+// Simple: carátula pequeña junto al texto y botones con icono (windows los dibuja más altos y no deja cambiarlo)
+// tamaño en píxeles de los iconos del modo simple (windows recomienda 16)
 #[cfg(target_os = "windows")]
 const BUTTON_ICON_PX: u32 = 16;
 
@@ -188,7 +184,7 @@ fn progress_data(position: f64, duration: f64) -> windows::core::Result<windows:
 
 // el aviso se arma a mano porque la librería anterior no permite botones con icono
 #[cfg(target_os = "windows")]
-fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>, popup: bool, position: f64, duration: f64) -> windows::core::Result<()> {
+fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>, popup: bool, simple: bool, position: f64, duration: f64) -> windows::core::Result<()> {
     use windows::core::{IInspectable, Interface, HSTRING};
     use windows::Data::Xml::Dom::{XmlDocument, XmlElement};
     use windows::Foundation::TypedEventHandler;
@@ -208,7 +204,7 @@ fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>, po
     let visual = element("visual", &[])?;
     let binding = element("binding", &[("template", "ToastGeneric")])?;
     if let Some(path) = cover {
-        binding.AppendChild(&element("image", &[("placement", COVER_PLACEMENT), ("src", &file(&path))])?)?;
+        binding.AppendChild(&element("image", &[("placement", if simple { "appLogoOverride" } else { "hero" }), ("src", &file(&path))])?)?;
     }
     for line in [title, subtitle] {
         let text = element("text", &[])?;
@@ -229,7 +225,7 @@ fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>, po
         ("siguiente", "Siguiente", "icono-siguiente.png", include_bytes!("icono-siguiente.png")),
     ];
     for (action, label, name, bytes) in buttons {
-        let icon = if ICON_BUTTONS { save_button_icon(name, bytes).map(|p| file(&p)) } else { None };
+        let icon = if simple { save_button_icon(name, bytes).map(|p| file(&p)) } else { None };
         // sin icono (o si no se pudo guardar), el botón sale con su texto
         let (content, uri) = match &icon {
             Some(uri) => ("", uri.as_str()),
@@ -272,7 +268,7 @@ fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>, po
 }
 
 #[cfg(target_os = "windows")]
-fn post(title: &str, subtitle: &str, cover: &str, popup: bool, position: f64, duration: f64) {
+fn post(title: &str, subtitle: &str, cover: &str, popup: bool, simple: bool, position: f64, duration: f64) {
     use std::sync::atomic::Ordering;
     if popup {
         POPUP_PENDING.store(true, Ordering::SeqCst);
@@ -290,13 +286,13 @@ fn post(title: &str, subtitle: &str, cover: &str, popup: bool, position: f64, du
             return;
         }
         let popup = POPUP_PENDING.swap(false, Ordering::SeqCst);
-        let _ = show_toast(&title, &subtitle, cover.clone(), popup, position, duration);
+        let _ = show_toast(&title, &subtitle, cover.clone(), popup, simple, position, duration);
         if popup {
             std::thread::sleep(std::time::Duration::from_secs(POPUP_SECS));
             // si empezó otra canción o se pulsó un botón, ese aviso ya se encarga de sí mismo
             if GENERATION.load(Ordering::SeqCst) == generation {
                 let (now, total) = LATEST.lock().map(|l| *l).unwrap_or((position, duration));
-                let _ = show_toast(&title, &subtitle, cover, false, now, total);
+                let _ = show_toast(&title, &subtitle, cover, false, simple, now, total);
             }
         }
     });
@@ -304,14 +300,27 @@ fn post(title: &str, subtitle: &str, cover: &str, popup: bool, position: f64, du
 
 // una canción nueva: el aviso se actualiza en su lugar y salta como ventanita
 #[cfg(target_os = "windows")]
-pub(crate) fn song_changed(title: &str, subtitle: &str, cover: &str) {
-    post(title, subtitle, cover, true, 0.0, 0.0);
+pub(crate) fn song_changed(title: &str, subtitle: &str, cover: &str, popup: bool, simple: bool) {
+    post(title, subtitle, cover, popup, simple, 0.0, 0.0);
 }
 
 // vuelve a poner el aviso en el panel sin ventanita, porque windows lo quita al pulsar uno de sus botones
 #[cfg(target_os = "windows")]
-pub(crate) fn refresh(title: &str, subtitle: &str, cover: &str, position: f64, duration: f64) {
-    post(title, subtitle, cover, false, position, duration);
+pub(crate) fn refresh(title: &str, subtitle: &str, cover: &str, simple: bool, position: f64, duration: f64) {
+    post(title, subtitle, cover, false, simple, position, duration);
+}
+
+// al cerrar la app, el aviso se quita del panel de notificaciones
+#[cfg(target_os = "windows")]
+pub(crate) fn clear() {
+    use std::sync::atomic::Ordering;
+    use windows::core::HSTRING;
+    use windows::UI::Notifications::ToastNotificationManager;
+    // un aviso que todavía se está preparando en otro hilo ya no debe aparecer
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    let _ = (|| -> windows::core::Result<()> {
+        ToastNotificationManager::History()?.RemoveGroupedTagWithId(&HSTRING::from(TOAST_TAG), &HSTRING::from(TOAST_GROUP), &HSTRING::from(APP_ID))
+    })();
 }
 
 // mueve la línea de progreso del aviso que ya está en el panel, como mucho una vez por segundo y desde un hilo aparte
@@ -363,4 +372,7 @@ pub(crate) fn progress(position: f64, duration: f64) {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-pub(crate) fn song_changed(_title: &str, _subtitle: &str, _cover: &str) {}
+pub(crate) fn song_changed(_title: &str, _subtitle: &str, _cover: &str, _popup: bool, _simple: bool) {}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn clear() {}

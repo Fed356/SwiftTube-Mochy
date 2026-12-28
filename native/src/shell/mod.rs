@@ -860,13 +860,13 @@ impl Shell {
 
     #[cfg(windows)]
     fn song_notifications_on(&self) -> bool {
-        settings_prefs::song_notifications_enabled(&self.settings)
+        settings_prefs::notifications_enabled(&self.settings)
     }
 
-    // mientras suena y la ventana no se ve, la línea de progreso del aviso avanza con la canción
+    // mientras suena, la línea de progreso del aviso del panel avanza con la canción, se vea o no la ventana
     #[cfg(windows)]
     fn tick_notice_progress(&self) {
-        if self.hidden && self.playing() && self.song_notifications_on() {
+        if self.playing() && self.song_notifications_on() {
             crate::notify::progress(self.position(), self.duration());
         }
     }
@@ -897,7 +897,7 @@ impl Shell {
                     }
                     if self.song_notifications_on() {
                         if let Some(song) = &self.current {
-                            crate::notify::refresh(&song.title, &song.artist_names(), &song.thumbnail, self.position(), self.duration());
+                            crate::notify::refresh(&song.title, &song.artist_names(), &song.thumbnail, settings_prefs::notifications_simple_mode(&self.settings), self.position(), self.duration());
                         }
                     }
                 }

@@ -5,7 +5,8 @@ use super::settings_integrations::{self, IntegrationsUi};
 use super::settings_prefs::{
     animated_covers_enabled, animations_enabled, autoplay_enabled, background_restriction_enabled, blur_enabled, blur_quality, build_eq_settings,
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
-    romanize_enabled, search_matches, set_eq_gains, set_pref, song_notifications_enabled, yt_video_enabled, Category, EQ_LABELS, EQ_PRESETS,
+    notifications_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref,
+    yt_video_enabled, Category, EQ_LABELS, EQ_PRESETS,
 };
 use super::transition_picture;
 use super::Shell;
@@ -348,6 +349,7 @@ fn build_right_pane<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool, reset_
         Category::Local => render_local(shell, ui, dirty),
         Category::Advanced => render_advanced(shell, ui, dirty, reset_defaults),
         Category::Experimental => render_experimental(shell, ui),
+        Category::Notifications => render_notifications(shell, ui, dirty),
     };
     // while a phone is steered, these same settings win on it too, so a line up top says so
     let body = match shell.steering_remote_name().filter(|_| shell.steer.is_some()) {
@@ -412,7 +414,6 @@ pub(super) fn toggle_row<'a>(
     toggle_row_inner(ui, me, icon_name, title, None, on)
 }
 
-#[cfg(target_os = "linux")]
 pub(super) fn toggle_row_note<'a>(
     ui: &mut Ui,
     me: Id,
@@ -1003,13 +1004,10 @@ fn render_now_playing<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> E
 fn render_behavior<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
     let data_saver = pref_bool(&shell.settings, &["behavior", "dataSaver"], false);
     let bg_restrict = background_restriction_enabled(&shell.settings);
-    let song_notify = song_notifications_enabled(&shell.settings);
 
     let (r_data, f_data) = toggle_row(ui, id("bh-saver"), Some("download"), "Ahorro de datos", data_saver);
     let (r_bg, f_bg) = toggle_row(ui, id("bh-bg-restrict"), Some("clock"), "Ahorro en segundo plano", bg_restrict);
     let (r_exp, f_exp) = toggle_row(ui, id("bh-exp"), Some("close"), "Ocultar canciones explícitas en Inicio", shell.settings.hide_explicit);
-    // SwiftTube: aviso del sistema cuando cambia la canción mientras la ventana está minimizada
-    let (r_notify, f_notify) = toggle_row(ui, id("bh-notify"), Some("music"), "Notificar cambios de canción al estar minimizada", song_notify);
 
     if f_data {
         set_pref(&mut shell.settings, &["behavior", "dataSaver"], json!(!data_saver));
@@ -1023,12 +1021,8 @@ fn render_behavior<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
         shell.settings.hide_explicit = !shell.settings.hide_explicit;
         *dirty = true;
     }
-    if f_notify {
-        set_pref(&mut shell.settings, &["behavior", "songNotifications"], json!(!song_notify));
-        *dirty = true;
-    }
 
-    let group = card_group().child(r_data).child(row_divider()).child(r_bg).child(row_divider()).child(r_exp).child(row_divider()).child(r_notify);
+    let group = card_group().child(r_data).child(row_divider()).child(r_bg).child(row_divider()).child(r_exp);
     #[cfg(target_os = "linux")]
     let group = tray_rows(shell, ui, dirty, group);
 
@@ -1067,6 +1061,42 @@ fn tray_rows<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool, group: El<'a>
         *dirty = true;
     }
     group.child(row_divider()).child(r_bar)
+}
+
+// SwiftTube: la notificación con la canción que suena
+fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
+    let on = notifications_enabled(&shell.settings);
+    let popup = notifications_popup_enabled(&shell.settings);
+    let simple = notifications_simple_mode(&shell.settings);
+
+    let (r_on, f_on) = toggle_row(ui, id("nt-on"), Some("music"), "Mostrar la canción en las notificaciones", on);
+    let (r_popup, f_popup) = toggle_row(ui, id("nt-popup"), Some("info"), "Ventanita al cambiar de canción con la app minimizada", popup);
+    let note = ("Carátula pequeña junto al texto y botones con icono", TEXT_SECONDARY);
+    let (r_simple, f_simple) = toggle_row_note(ui, id("nt-simple"), Some("list"), "Modo simple", note, simple);
+
+    if f_on {
+        set_pref(&mut shell.settings, &["notifications", "enabled"], json!(!on));
+        *dirty = true;
+    }
+    if f_popup {
+        set_pref(&mut shell.settings, &["notifications", "popup"], json!(!popup));
+        *dirty = true;
+    }
+    if f_simple {
+        set_pref(&mut shell.settings, &["notifications", "simple"], json!(!simple));
+        *dirty = true;
+    }
+
+    // el modo simple solo cambia el aviso de Windows
+    let show_simple = on && cfg!(windows);
+    col().w_full().child(page_title("Notificaciones")).child(
+        card_group()
+            .child(r_on)
+            .child_if(on, row_divider)
+            .child_if(on, || r_popup)
+            .child_if(show_simple, row_divider)
+            .child_if(show_simple, || r_simple),
+    )
 }
 
 // customisation

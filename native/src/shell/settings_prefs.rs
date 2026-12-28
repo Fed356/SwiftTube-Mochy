@@ -20,15 +20,18 @@ pub(crate) enum Category {
     Local,
     Advanced,
     Experimental,
+    // SwiftTube: va al final para no mover el número de las demás secciones
+    Notifications,
 }
 
 impl Category {
     // SwiftTube: sin Módulos, Perfiles ni Experimental
-    pub(crate) const ALL: [Category; 10] = [
+    pub(crate) const ALL: [Category; 11] = [
         Category::AudioLab,
         Category::Playback,
         Category::NowPlaying,
         Category::Behavior,
+        Category::Notifications,
         Category::Appearance,
         Category::Integrations,
         Category::Storage,
@@ -52,6 +55,7 @@ impl Category {
             Self::Local => "Música local",
             Self::Advanced => "Avanzado",
             Self::Experimental => "Experimental",
+            Self::Notifications => "Notificaciones",
         }
     }
 
@@ -70,6 +74,7 @@ impl Category {
             Self::Local => "music",
             Self::Advanced => "settings",
             Self::Experimental => "flask",
+            Self::Notifications => "radio",
         }
     }
 
@@ -88,6 +93,7 @@ impl Category {
             "local" => Some(Self::Local),
             "advanced" => Some(Self::Advanced),
             "experimental" | "exp" | "labs" => Some(Self::Experimental),
+            "notifications" | "notificaciones" => Some(Self::Notifications),
             _ => None,
         }
     }
@@ -127,6 +133,9 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Seguir sonando en la bandeja al cerrar", keywords: "tray close background minimize indicator", cat: Category::Behavior, sub: None },
     #[cfg(target_os = "linux")]
     SearchEntry { title: "Show playback buttons in top bar", keywords: "tray panel gnome top bar pill buttons controls", cat: Category::Behavior, sub: None },
+    SearchEntry { title: "Notificaciones de la canción", keywords: "notificacion aviso panel centro de actividades cancion", cat: Category::Notifications, sub: None },
+    SearchEntry { title: "Ventanita al cambiar de canción", keywords: "popup aviso minimizada notificacion", cat: Category::Notifications, sub: None },
+    SearchEntry { title: "Modo simple de notificaciones", keywords: "simple compacto caratula pequeña botones iconos", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Tema", keywords: "theme skin miku hatsune original mochy bailarina dancer chibi", cat: Category::Appearance, sub: None },
     SearchEntry { title: "Avance automático del carrusel de Inicio", keywords: "hero carousel", cat: Category::Appearance, sub: None },
     SearchEntry { title: "Fondo ambiental animado", keywords: "background colors", cat: Category::Appearance, sub: None },
@@ -364,9 +373,19 @@ pub(crate) fn background_restriction_enabled(s: &AppSettings) -> bool {
     pref_bool(s, &["behavior", "backgroundRestriction"], true)
 }
 
-// a system notification with the song and artist when a new track starts while the window is hidden
-pub(crate) fn song_notifications_enabled(s: &AppSettings) -> bool {
-    pref_bool(s, &["behavior", "songNotifications"], true)
+// SwiftTube: la notificación con la canción que suena, que se actualiza en el panel con cada canción nueva
+pub(crate) fn notifications_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["notifications", "enabled"], true)
+}
+
+// además, una ventanita al cambiar de canción mientras la app no se ve
+pub(crate) fn notifications_popup_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["notifications", "popup"], true)
+}
+
+// modo simple: carátula pequeña junto al texto y botones con icono, en vez de la carátula grande y botones de texto
+pub(crate) fn notifications_simple_mode(s: &AppSettings) -> bool {
+    pref_bool(s, &["notifications", "simple"], false)
 }
 
 pub(crate) fn search_matches(query: &str) -> Vec<&'static SearchEntry> {

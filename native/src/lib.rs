@@ -163,6 +163,8 @@ fn run_window(event_loop: Result<EventLoop<()>, winit::error::EventLoopError>, g
         diag::log(&format!("La ventana se cerró inesperadamente ({e})."));
         eprintln!("La ventana se cerró inesperadamente ({e}).");
     }
+    // SwiftTube: al cerrar la app, su notificación se quita del panel
+    notify::clear();
 }
 
 struct App {
