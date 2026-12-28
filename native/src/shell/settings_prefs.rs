@@ -364,6 +364,11 @@ pub(crate) fn background_restriction_enabled(s: &AppSettings) -> bool {
     pref_bool(s, &["behavior", "backgroundRestriction"], true)
 }
 
+// a system notification with the song and artist when a new track starts while the window is hidden
+pub(crate) fn song_notifications_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["behavior", "songNotifications"], true)
+}
+
 pub(crate) fn search_matches(query: &str) -> Vec<&'static SearchEntry> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
