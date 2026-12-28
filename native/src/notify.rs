@@ -113,6 +113,25 @@ pub(crate) fn song_changed(title: &str, subtitle: &str, cover: &str) {
         if let Some(path) = save_cover(&cover) {
             toast = toast.hero(&path, "Carátula");
         }
+        // los controles van debajo del texto, en la parte gris
+        toast = toast
+            .add_button("⏮", "anterior")
+            .add_button("⏯", "pausa")
+            .add_button("⏭", "siguiente")
+            .on_activated(|action| {
+                use crate::media_keys::{push, MediaKey};
+                match action.as_deref() {
+                    Some("anterior") => push(MediaKey::Previous),
+                    Some("pausa") => push(MediaKey::NoticePlayPause),
+                    Some("siguiente") => push(MediaKey::Next),
+                    _ => {}
+                }
+                Ok(())
+            });
+        // se borran los avisos anteriores para que en la bandeja quede solo el último
+        if let Ok(history) = windows::UI::Notifications::ToastNotificationManager::History() {
+            let _ = history.ClearWithId(&windows::core::HSTRING::from(APP_ID));
+        }
         let _ = toast.show();
     });
 }

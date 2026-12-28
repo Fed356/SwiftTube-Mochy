@@ -873,6 +873,13 @@ impl Shell {
                 MediaKey::Next => self.next(),
                 MediaKey::PlayPause => self.toggle_play(),
                 MediaKey::Stop => self.stop_playback(),
+                MediaKey::NoticePlayPause => {
+                    self.toggle_play();
+                    // windows quita el aviso al pulsar un botón, así que se vuelve a mandar
+                    if let Some(song) = &self.current {
+                        crate::notify::song_changed(&song.title, &song.artist_names(), &song.thumbnail);
+                    }
+                }
             }
         }
     }

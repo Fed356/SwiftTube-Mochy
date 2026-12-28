@@ -1,7 +1,19 @@
 // las teclas multimedia en windows (Fn + F5..F8), también con la ventana minimizada u oculta
 use std::ffi::c_void;
-use std::sync::mpsc::{channel, Receiver};
-use std::sync::Arc;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, OnceLock};
+
+// por aquí entran también los botones de la notificación
+type Push = (Sender<MediaKey>, Arc<dyn Fn() + Send + Sync>);
+static PUSH: OnceLock<Push> = OnceLock::new();
+
+pub fn push(key: MediaKey) {
+    if let Some((tx, wake)) = PUSH.get() {
+        if tx.send(key).is_ok() {
+            wake();
+        }
+    }
+}
 
 #[repr(C)]
 struct Msg {
@@ -29,6 +41,8 @@ pub enum MediaKey {
     Next,
     PlayPause,
     Stop,
+    // el botón de pausa de la notificación
+    NoticePlayPause,
 }
 
 // el código virtual de windows de cada tecla
@@ -41,6 +55,7 @@ const KEYS: [(u32, MediaKey); 4] = [
 
 pub fn start(wake: Arc<dyn Fn() + Send + Sync>) -> Receiver<MediaKey> {
     let (tx, rx) = channel();
+    let _ = PUSH.set((tx.clone(), wake.clone()));
     std::thread::spawn(move || {
         // los atajos pertenecen al hilo que los registra, por eso se registran y se leen aquí
         for (id, (vk, _)) in KEYS.iter().enumerate() {
