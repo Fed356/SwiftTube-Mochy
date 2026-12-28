@@ -53,7 +53,25 @@ fn register_app() {
             .args(["add", key.as_str(), "/v", "DisplayName", "/t", "REG_SZ", "/d", "SwiftTube", "/f"])
             .creation_flags(CREATE_NO_WINDOW)
             .status();
+        if let Some(icon) = save_icon() {
+            let _ = std::process::Command::new("reg")
+                .args(["add", key.as_str(), "/v", "IconUri", "/t", "REG_SZ", "/d"])
+                .arg(icon)
+                .arg("/f")
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
     });
+}
+
+// el icono junto al nombre va en una carpeta que no se borra con los temporales
+#[cfg(target_os = "windows")]
+fn save_icon() -> Option<std::path::PathBuf> {
+    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("SwiftTube");
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("aviso-nota.png");
+    std::fs::write(&path, include_bytes!("aviso-nota.png")).ok()?;
+    Some(path)
 }
 
 // el aviso solo acepta imágenes guardadas en disco, así que la carátula se baja y se guarda como png
