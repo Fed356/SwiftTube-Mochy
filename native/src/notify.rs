@@ -52,11 +52,9 @@ const TOAST_TAG: &str = "cancion-actual";
 #[cfg(target_os = "windows")]
 const TOAST_GROUP: &str = "swifttube";
 
-// el aviso tiene dos formas. Normal: carátula grande arriba a todo lo ancho y botones de texto (de altura normal).
-// Simple: carátula pequeña junto al texto y botones con icono (windows los dibuja más altos y no deja cambiarlo)
-// tamaño en píxeles de los iconos del modo simple (windows recomienda 16)
-#[cfg(target_os = "windows")]
-const BUTTON_ICON_PX: u32 = 16;
+// el aviso tiene dos formas. Normal: carátula grande arriba a todo lo ancho y botones con su nombre.
+// Simple: carátula pequeña junto al texto y botones con símbolos. En las dos son botones de texto, porque windows
+// dibuja muy altos los botones con imagen y no deja cambiarlo
 
 // la última posición y duración que llegaron del reproductor, para la barra de la ventanita (ver popup.rs)
 #[cfg(target_os = "windows")]
@@ -137,16 +135,6 @@ fn save_cover(url: &str, generation: u64) -> Option<std::path::PathBuf> {
     Some(path)
 }
 
-// los iconos de los botones tienen que estar en disco, igual que la carátula
-#[cfg(target_os = "windows")]
-fn save_button_icon(name: &str, bytes: &[u8]) -> Option<std::path::PathBuf> {
-    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("SwiftTube");
-    std::fs::create_dir_all(&dir).ok()?;
-    let path = dir.join(name);
-    image::load_from_memory(bytes).ok()?.resize(BUTTON_ICON_PX, BUTTON_ICON_PX, image::imageops::FilterType::Lanczos3).save(&path).ok()?;
-    Some(path)
-}
-
 // 83.4 segundos -> "01:23"
 #[cfg(target_os = "windows")]
 pub(crate) fn clock(secs: f64) -> String {
@@ -194,7 +182,7 @@ pub(crate) fn load_icon(bytes: &[u8], size: u32) -> Option<Vec<u8>> {
     Some(image::load_from_memory(bytes).ok()?.resize_exact(size, size, image::imageops::FilterType::Lanczos3).to_rgba8().into_raw())
 }
 
-// el aviso se arma a mano porque la librería anterior no permite botones con icono
+// el aviso se arma a mano porque la librería anterior no permite botones ni barra de progreso así
 #[cfg(target_os = "windows")]
 fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>, simple: bool, position: f64, duration: f64) -> windows::core::Result<()> {
     use windows::core::{IInspectable, Interface, HSTRING};
@@ -229,21 +217,16 @@ fn show_toast(title: &str, subtitle: &str, cover: Option<std::path::PathBuf>, si
     toast.AppendChild(&visual)?;
     toast.AppendChild(&element("audio", &[("silent", "true")])?)?;
 
-    // los controles van debajo del texto, en la parte gris, solo con icono
+    // los controles van debajo del texto, en la parte gris
     let actions = element("actions", &[])?;
-    let buttons: [(&str, &str, &str, &[u8]); 3] = [
-        ("anterior", "Anterior", "icono-anterior.png", include_bytes!("icono-anterior.png")),
-        ("pausa", "Pausa", "icono-pausa.png", include_bytes!("icono-pausa.png")),
-        ("siguiente", "Siguiente", "icono-siguiente.png", include_bytes!("icono-siguiente.png")),
-    ];
-    for (action, label, name, bytes) in buttons {
-        let icon = if simple { save_button_icon(name, bytes).map(|p| file(&p)) } else { None };
-        // sin icono (o si no se pudo guardar), el botón sale con su texto
-        let (content, uri) = match &icon {
-            Some(uri) => ("", uri.as_str()),
-            None => (label, ""),
-        };
-        actions.AppendChild(&element("action", &[("content", content), ("imageUri", uri), ("arguments", action)])?)?;
+    // en el modo simple, símbolos parecidos a los iconos de la app: nota y flecha, dos notas, flecha y nota
+    let buttons: [(&str, &str); 3] = if simple {
+        [("anterior", "\u{266A}\u{25C4}"), ("pausa", "\u{266B}"), ("siguiente", "\u{25BA}\u{266A}")]
+    } else {
+        [("anterior", "Anterior"), ("pausa", "Pausa"), ("siguiente", "Siguiente")]
+    };
+    for (action, content) in buttons {
+        actions.AppendChild(&element("action", &[("content", content), ("arguments", action)])?)?;
     }
     toast.AppendChild(&actions)?;
     doc.AppendChild(&toast)?;
