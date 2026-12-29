@@ -104,7 +104,7 @@ pub(crate) struct SkinArt {
     small: Option<Small>,
     big: Option<Big>,
     // la hoja grande del tema, descomprimiéndose en otro hilo para que abrir el visualizador no dé tirones
-    pending: Option<(Skin, std::sync::mpsc::Receiver<Decoded>)>,
+    pending: Option<(Skin, std::sync::mpsc::Receiver<(Decoded, Option<Sheet>)>)>,
     logo_done: bool,
     // el reloj del baile, que solo corre mientras suena la música, así una pausa la congela a mitad de paso
     dance_t: f32,
@@ -192,7 +192,7 @@ impl SkinArt {
             let spawned = if skin == Skin::Custom {
                 let data = load_custom_file("custom_dancer").unwrap_or_default();
                 std::thread::Builder::new().name("swifttube-skin".into()).spawn(move || {
-                    let _ = tx.send(if data.is_empty() { None } else { decode(&data) });
+                    let _ = tx.send(if data.is_empty() { (None, None) } else { custom_art(&data) });
                 })
             } else {
                 let bytes: &'static [u8] = match skin {
@@ -204,7 +204,7 @@ impl SkinArt {
                     Skin::Mochy | Skin::Original | Skin::Custom => ORIGINAL_SHEET,
                 };
                 std::thread::Builder::new().name("swifttube-skin".into()).spawn(move || {
-                    let _ = tx.send(decode(bytes));
+                    let _ = tx.send((decode(bytes), None));
                 })
             };
             if spawned.is_ok() {
@@ -215,11 +215,11 @@ impl SkinArt {
             Some((_, rx)) => match rx.try_recv() {
                 Ok(done) => Some(done),
                 Err(std::sync::mpsc::TryRecvError::Empty) => None,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some((None, None)),
             },
             None => None,
         };
-        if let Some(done) = ready {
+        if let Some((done, custom)) = ready {
             self.pending = None;
             if let Some((w, h, rgba)) = done {
                 let id = renderer.upload_image_premul(gpu, w, h, &rgba);
@@ -228,7 +228,7 @@ impl SkinArt {
                     Skin::Nakano => Dancer::Bouncy(id, NAKANO_ASPECT),
                     Skin::Marin => Dancer::Sheet(id, MARIN_SHEET),
                     Skin::Ado => Dancer::Sheet(id, ADO_SHEET),
-                    Skin::Custom => Dancer::Bouncy(id, 1.0),
+                    Skin::Custom => custom.map_or(Dancer::Bouncy(id, w as f32 / h.max(1) as f32), |sheet| Dancer::Sheet(id, sheet)),
                     Skin::Mai => Dancer::Circle(id, MAI_SHEET),
                     Skin::Mochy | Skin::Original => Dancer::Sheet(id, ORIGINAL),
                 };
@@ -330,8 +330,54 @@ fn note(scene: &mut Scene, x: f32, y: f32, size: f32, color: Color) {
     scene.fill(Rect::new(stem_x, y - size * 0.25, size * 0.45, size * 0.14), size * 0.07, color);
 }
 
+// lo que necesita la mascota de cada tema: la imagen, columnas, filas, cuadros, segundos por cuadro y si va en redondo.
+// Original no baila en la app, así que usa la Miku original
+#[cfg(windows)]
+pub(crate) fn pet_art(skin: Skin) -> (&'static [u8], u32, u32, u32, f32, bool) {
+    let sheet = |bytes: &'static [u8], s: Sheet, round: bool| (bytes, s.cols, s.rows, s.frames, s.frame_secs, round);
+    match skin {
+        Skin::Miku => sheet(TEAL_SHEET, TEAL, false),
+        Skin::Nakano => (NAKANO_DANCER, 1, 1, 1, 0.1, false),
+        Skin::Marin => sheet(DANCER_MARIN, MARIN_SHEET, false),
+        Skin::Ado => sheet(DANCER_ADO, ADO_SHEET, false),
+        Skin::Mai => sheet(DANCER_MAI, MAI_SHEET, true),
+        Skin::Mochy | Skin::Original | Skin::Custom => sheet(ORIGINAL_SHEET, ORIGINAL, false),
+    }
+}
+
+// el personaje propio: si es un GIF, sus cuadros se juntan en una hoja como las de los temas
+fn custom_art(bytes: &[u8]) -> (Decoded, Option<Sheet>) {
+    let Some(frames) = crate::frames::animated(bytes, 256, 120) else { return (None, None) };
+    let count = frames.images.len() as u32;
+    let cols = (count as f32).sqrt().ceil().max(1.0) as u32;
+    let rows = count.div_ceil(cols).max(1);
+    let (width, height) = (frames.width * cols, frames.height * rows);
+    let mut all = vec![0u8; (width * height * 4) as usize];
+    let line = (frames.width * 4) as usize;
+    for (i, image) in frames.images.iter().enumerate() {
+        let (left, top) = (i as u32 % cols * frames.width, i as u32 / cols * frames.height);
+        for y in 0..frames.height {
+            let from = y as usize * line;
+            let to = (((top + y) * width + left) * 4) as usize;
+            all[to..to + line].copy_from_slice(&image[from..from + line]);
+        }
+    }
+    premultiply(&mut all);
+    let sheet = (count > 1).then(|| Sheet { cols, rows, frames: count, frame_secs: frames.secs, aspect: frames.width as f32 / frames.height as f32, px: (width as f32, height as f32) });
+    (Some((width, height, all)), sheet)
+}
+
+fn premultiply(rgba: &mut [u8]) {
+    for px in rgba.chunks_exact_mut(4) {
+        let a = px[3] as u16;
+        for ch in &mut px[..3] {
+            *ch = ((*ch as u16 * a + 127) / 255) as u8;
+        }
+    }
+}
+
 // carga la imagen personalizada desde AppData/Mochy/custom_<name>.(jpg|png|gif|webp)
-fn load_custom_file(name: &str) -> Option<Vec<u8>> {
+pub(crate) fn load_custom_file(name: &str) -> Option<Vec<u8>> {
     let base = mochy_core::profiles::base_dir();
     for ext in &["jpg", "jpeg", "png", "gif", "webp"] {
         if let Ok(data) = std::fs::read(base.join(format!("{name}.{ext}"))) {
@@ -346,12 +392,7 @@ fn decode(bytes: &[u8]) -> Decoded {
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
     let mut rgba = img.into_raw();
-    for px in rgba.chunks_exact_mut(4) {
-        let a = px[3] as u16;
-        for ch in &mut px[..3] {
-            *ch = ((*ch as u16 * a + 127) / 255) as u8;
-        }
-    }
+    premultiply(&mut rgba);
     Some((w, h, rgba))
 }
 

@@ -11,6 +11,8 @@ mod mpris_bridge;
 mod onboarding;
 mod onboarding_girl;
 mod pane;
+#[cfg(windows)]
+mod pet;
 mod phone;
 mod phone_player;
 mod pill;
@@ -523,6 +525,9 @@ impl Shell {
         // la figura que baila solo se carga si está encendida en Ajustes; apagada no ocupa memoria
         let dancer_on = settings_prefs::pref_bool(&self.settings, &["appearance", "dancer"], true);
         self.skin_art.sync(gpu, renderer, skin, dancer_on);
+        // la mascota sigue al tema y a su ajuste
+        #[cfg(windows)]
+        pet::apply(pet::Mode::from_key(settings_prefs::pref_str(&self.settings, &["behavior", "pet"], "off")), skin);
         #[cfg(target_os = "linux")]
         self.poll_mpris();
         #[cfg(windows)]

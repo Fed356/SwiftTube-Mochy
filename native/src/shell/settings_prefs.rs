@@ -128,6 +128,7 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Brillo en alta calidad", keywords: "glow bloom lyrics", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Ahorro de datos", keywords: "bandwidth low", cat: Category::Behavior, sub: None },
     SearchEntry { title: "Ahorro en segundo plano", keywords: "background ram memory battery sleep light low power", cat: Category::Behavior, sub: None },
+    SearchEntry { title: "Mascota", keywords: "mascota pet gif personaje escritorio flotante bloquear", cat: Category::Behavior, sub: None },
     SearchEntry { title: "Ocultar canciones explícitas", keywords: "explicit filter home", cat: Category::Behavior, sub: None },
     #[cfg(target_os = "linux")]
     SearchEntry { title: "Seguir sonando en la bandeja al cerrar", keywords: "tray close background minimize indicator", cat: Category::Behavior, sub: None },

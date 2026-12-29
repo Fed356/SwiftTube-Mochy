@@ -1022,6 +1022,20 @@ fn render_behavior<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
         *dirty = true;
     }
 
+    // SwiftTube: la mascota, en uno de dos modos (o apagada)
+    let pet = pref_str(&shell.settings, &["behavior", "pet"], "off").to_string();
+    let desk_note = ("El personaje de tu tema en el escritorio; las ventanas lo tapan", TEXT_SECONDARY);
+    let (r_desk, f_desk) = toggle_row_note(ui, id("bh-pet-desk"), Some("home"), "Solo en el escritorio", desk_note, pet == "desktop");
+    let always_note = ("Encima de todo, también en pantalla completa. Clic derecho para bloquearlo", TEXT_SECONDARY);
+    let (r_always, f_always) = toggle_row_note(ui, id("bh-pet-always"), Some("sparkles"), "Siempre visible", always_note, pet == "always");
+    for (flipped, mode) in [(f_desk, "desktop"), (f_always, "always")] {
+        if flipped {
+            let next = if pet == mode { "off" } else { mode };
+            set_pref(&mut shell.settings, &["behavior", "pet"], json!(next));
+            *dirty = true;
+        }
+    }
+
     let group = card_group().child(r_data).child(row_divider()).child(r_bg).child(row_divider()).child(r_exp);
     #[cfg(target_os = "linux")]
     let group = tray_rows(shell, ui, dirty, group);
@@ -1030,6 +1044,8 @@ fn render_behavior<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
         .w_full()
         .child(page_title("Comportamiento"))
         .child(group)
+        .child_if(cfg!(windows), || section_title("Mascota"))
+        .child_if(cfg!(windows), || card_group().child(r_desk).child(row_divider()).child(r_always))
 }
 
 // keep playing in the tray, and the gnome top bar buttons when gnome is the desktop
@@ -1235,6 +1251,8 @@ fn custom_skin_row<'a>(shell: &mut Shell, ui: &mut Ui, _dirty: &mut bool) -> El<
     if ui.clicked(clear_dancer) {
         for e in ["gif","webp","png","jpg","jpeg"] { let _ = std::fs::remove_file(base.join(format!("custom_dancer.{e}"))); }
         shell.custom_dancer_path = None;
+        #[cfg(windows)]
+        super::pet::reload();
         shell.toast("GIF quitado. Reinicia la app para aplicar.".into());
     }
     if ui.clicked(clear_chibi) {
@@ -1254,7 +1272,14 @@ fn custom_skin_row<'a>(shell: &mut Shell, ui: &mut Ui, _dirty: &mut bool) -> El<
             let src = std::path::Path::new(src.trim());
             if src.exists() {
                 let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("gif");
-                let _ = std::fs::copy(src, base.join(format!("custom_dancer.{ext}")));
+                let target = base.join(format!("custom_dancer.{ext}"));
+                if std::fs::copy(src, &target).is_ok() {
+                    // si quedara uno anterior con otra extensión, se cargaría ese en vez del nuevo
+                    for e in ["gif","webp","png","jpg","jpeg"] {
+                        let old = base.join(format!("custom_dancer.{e}"));
+                        if !e.eq_ignore_ascii_case(ext) && old != src { let _ = std::fs::remove_file(old); }
+                    }
+                }
                 saved = true;
             }
         }
@@ -1267,6 +1292,8 @@ fn custom_skin_row<'a>(shell: &mut Shell, ui: &mut Ui, _dirty: &mut bool) -> El<
             }
         }
         if saved {
+            #[cfg(windows)]
+            super::pet::reload();
             shell.toast("Guardado. Reinicia la app para ver el personaje.".into());
         } else {
             shell.toast("No se encontró el archivo. Revisa la ruta.".into());

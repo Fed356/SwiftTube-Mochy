@@ -3,6 +3,7 @@
 mod audio;
 mod backend;
 mod canvas;
+mod frames;
 mod gfx;
 mod i18n;
 #[cfg(target_os = "linux")]

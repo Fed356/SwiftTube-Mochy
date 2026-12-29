@@ -12,7 +12,7 @@ pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash", "fontconfig"] }
 etagere = "0.3"
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 # youtube music, lyrics and the rest of the backend
 mochy-core = { path = "../core" }
 serde_json = "1"
