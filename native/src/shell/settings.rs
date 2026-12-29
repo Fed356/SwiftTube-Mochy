@@ -5,7 +5,7 @@ use super::settings_integrations::{self, IntegrationsUi};
 use super::settings_prefs::{
     animated_covers_enabled, animations_enabled, autoplay_enabled, background_restriction_enabled, blur_enabled, blur_quality, build_eq_settings,
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
-    notifications_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, wave_bar_enabled,
+    notifications_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, volume_vertical, wave_bar_enabled,
     yt_video_enabled, Category, EQ_LABELS, EQ_PRESETS,
 };
 use super::transition_picture;
@@ -792,6 +792,13 @@ fn render_playback<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
     }
     let transition = transition_section(shell, ui, dirty);
 
+    let upright = volume_vertical(&shell.settings);
+    let (r_upright, f_upright) = toggle_row(ui, id("pb-volume-vertical"), Some("volume"), "Control de volumen en vertical", upright);
+    if f_upright {
+        set_pref(&mut shell.settings, &["playback", "volumeVertical"], json!(!upright));
+        *dirty = true;
+    }
+
     if f_norm {
         shell.settings.normalize_volume = !shell.settings.normalize_volume;
         *dirty = true;
@@ -824,7 +831,7 @@ fn render_playback<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
     col()
         .w_full()
         .child(page_title("Reproducción"))
-        .child(card_group().child(r_auto).child(row_divider()).child(r_norm).child(row_divider()).child(r_mute).child(row_divider()).child(r_rem).child(row_divider()).child(r_shuf))
+        .child(card_group().child(r_auto).child(row_divider()).child(r_norm).child(row_divider()).child(r_mute).child(row_divider()).child(r_rem).child(row_divider()).child(r_shuf).child(row_divider()).child(r_upright))
         .child(section_title("Transición"))
         .child(transition)
         .child(section_title("Saltos y recuperación"))

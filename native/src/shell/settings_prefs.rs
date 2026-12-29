@@ -109,6 +109,7 @@ pub(crate) struct SearchEntry {
 pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Ecualizador", keywords: "eq bands presets preamp", cat: Category::AudioLab, sub: Some("eq") },
     SearchEntry { title: "Calidad de audio", keywords: "bitrate auto high low stream", cat: Category::AudioLab, sub: Some("quality") },
+    SearchEntry { title: "Control de volumen en vertical", keywords: "volumen vertical horizontal mini reproductor barra volume", cat: Category::Playback, sub: None },
     SearchEntry { title: "Igualar volumen entre canciones", keywords: "normalize loudness volume", cat: Category::Playback, sub: None },
     SearchEntry { title: "Pausar al silenciar", keywords: "mute pause", cat: Category::Playback, sub: None },
     SearchEntry { title: "Recordar el último estado", keywords: "remember queue restart", cat: Category::Playback, sub: None },
@@ -388,6 +389,11 @@ pub(crate) fn notifications_popup_enabled(s: &AppSettings) -> bool {
 // modo simple: carátula pequeña junto al texto y botones con icono, en vez de la carátula grande y botones de texto
 pub(crate) fn notifications_simple_mode(s: &AppSettings) -> bool {
     pref_bool(s, &["notifications", "simple"], false)
+}
+
+// el volumen del mini reproductor de pie en vez de acostado
+pub(crate) fn volume_vertical(s: &AppSettings) -> bool {
+    pref_bool(s, &["playback", "volumeVertical"], false)
 }
 
 // la barra de tiempo con efecto de ola, en el mini reproductor y en la ventanita

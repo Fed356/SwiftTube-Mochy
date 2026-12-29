@@ -90,6 +90,10 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         .child(mode_button(ui, id("pill-queue"), "queue", button, false, pane_on(PaneTab::Queue)))
         .child(mode_button(ui, id("pill-lyrics"), "lyrics", button, false, pane_on(PaneTab::Lyrics)));
 
+    // SwiftTube: el volumen; el ajuste de Reproducción solo cambia si va de pie o acostado
+    let vertical = super::settings_prefs::volume_vertical(&shell.settings);
+    let volume = super::volume::mini(shell, ui, vertical, m.compact);
+
     // the line is two pixels, the box around it is taller so it's easy to hit, and it thickens under the pointer
     let seek = id("pill-seek");
     let thick = 2.0 + 1.5 * hover(ui, seek);
@@ -131,6 +135,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         .child(transport)
         .child(div().size(1.0, 18.0).no_shrink().margin(0.0, 3.0, 0.0, 3.0).bg(Color::WHITE.with_alpha(0.16)))
         .child(modes)
+        .child(volume)
         .child(wave)
         .child(progress);
 
