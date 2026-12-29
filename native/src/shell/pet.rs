@@ -291,10 +291,20 @@ unsafe fn draw(hwnd: *mut c_void, state: &State) {
 
 const KEEP_PLACE: u32 = 0x0001 | 0x0002 | 0x0010; // sin cambiar tamaño, posición ni foco
 
+// donde colocar la mascota cuando va "encima de todo": justo debajo de la ventanita si está en pantalla
+fn above() -> isize {
+    let popup = crate::popup::window();
+    if popup.is_null() {
+        -1
+    } else {
+        popup as isize
+    }
+}
+
 // en el modo escritorio las ventanas la tapan, pero al mostrar el escritorio tiene que seguir viéndose
 unsafe fn arrange(hwnd: *mut c_void, state: &State) {
     if state.mode == Mode::Always {
-        SetWindowPos(hwnd, -1, 0, 0, 0, 0, KEEP_PLACE);
+        SetWindowPos(hwnd, above(), 0, 0, 0, 0, KEEP_PLACE);
         return;
     }
     let front = GetForegroundWindow();
@@ -314,7 +324,7 @@ unsafe fn arrange(hwnd: *mut c_void, state: &State) {
     }
     state.raised.set(Some(desktop));
     if desktop {
-        SetWindowPos(hwnd, -1, 0, 0, 0, 0, KEEP_PLACE);
+        SetWindowPos(hwnd, above(), 0, 0, 0, 0, KEEP_PLACE);
     } else {
         SetWindowPos(hwnd, -2, 0, 0, 0, 0, KEEP_PLACE);
         SetWindowPos(hwnd, 1, 0, 0, 0, 0, KEEP_PLACE);
@@ -357,6 +367,11 @@ unsafe fn menu(hwnd: *mut c_void, state: &State) {
     // devuelve la opción elegida en vez de mandarla como mensaje
     let chosen = TrackPopupMenu(menu, 0x0100 | 0x0002, point.x, point.y, 0, hwnd, std::ptr::null());
     state.menu_open.set(false);
+    // abrir el menú la trae al frente: que no se quede encima de la ventanita
+    let popup = crate::popup::window();
+    if !popup.is_null() {
+        SetWindowPos(hwnd, popup as isize, 0, 0, 0, 0, KEEP_PLACE);
+    }
     PostMessageW(hwnd, 0, 0, 0);
     DestroyMenu(menu);
     if chosen == 1 {
