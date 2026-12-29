@@ -363,6 +363,8 @@ impl Shell {
         if super::settings_prefs::notifications_enabled(&self.settings) {
             let popup = self.hidden && super::settings_prefs::notifications_popup_enabled(&self.settings);
             let simple = super::settings_prefs::notifications_simple_mode(&self.settings);
+            #[cfg(windows)]
+            crate::popup::set_wave(super::settings_prefs::wave_bar_enabled(&self.settings));
             crate::notify::song_changed(&song.title, &song.artist_names(), &song.thumbnail, popup, simple);
         }
         self.current = Some(song);

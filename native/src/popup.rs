@@ -4,17 +4,25 @@
 use std::cell::{Cell, OnceCell};
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
 
 // segundos en pantalla; con el ratón encima no se cierra
 const SECS: f64 = 7.0;
 // medidas a 100% de escala; con otra escala de windows se multiplican
 const WIDTH: f32 = 364.0;
 const HERO: f32 = 180.0;
-const TICK_MS: u32 = 200;
+const TICK_MS: u32 = 33;
 
 // cada ventanita nueva (o el cierre de la app) sube el número y la anterior se cierra sola
 static CURRENT: AtomicU64 = AtomicU64::new(0);
+
+// el ajuste "Efecto de ola", que la app manda antes de cada canción
+static WAVE: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn set_wave(on: bool) {
+    WAVE.store(on, Ordering::SeqCst);
+}
 
 pub(crate) fn show(title: String, subtitle: String, cover: Option<PathBuf>, simple: bool) {
     let id = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
@@ -233,11 +241,71 @@ fn compose(l: &Layout, art: Option<&[u8]>, scale: f32) -> Vec<u32> {
     }
 
     let white = [255.0, 255.0, 255.0];
-    fill(&mut canvas, l.width, l.bar, white, 0.35);
     for b in l.buttons {
         fill(&mut canvas, l.width, b, white, 0.18);
     }
     canvas
+}
+
+// el color de la barra con ola: un tono claro del color de la canción
+fn wave_color(art: Option<&[u8]>) -> Rgb {
+    let base = art
+        .map(|a| accent(&a.chunks_exact(3).map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).collect::<Vec<_>>()))
+        .unwrap_or([200.0, 170.0, 140.0]);
+    [base[0] + (255.0 - base[0]) * 0.68, base[1] + (255.0 - base[1]) * 0.68, base[2] + (255.0 - base[2]) * 0.68]
+}
+
+// mezcla un píxel, sin salirse de la imagen
+fn blend(frame: &mut [u32], width: i32, x: i32, y: i32, color: Rgb, alpha: f32) {
+    if x >= 0 && x < width && y >= 0 && alpha > 0.0 {
+        if let Some(p) = frame.get_mut((y * width + x) as usize) {
+            *p = mix(*p, color, alpha.min(1.0));
+        }
+    }
+}
+
+// una cápsula (o un círculo, si mide lo mismo de ancho que de alto) con los bordes suavizados
+fn capsule(frame: &mut [u32], width: i32, left: f32, right: f32, middle: f32, radius: f32, color: Rgb, alpha: f32) {
+    let (a, b) = (left + radius, (right - radius).max(left + radius));
+    for y in (middle - radius - 1.0).floor() as i32..=(middle + radius + 1.0).ceil() as i32 {
+        for x in (left - 1.0).floor() as i32..=(b + radius + 1.0).ceil() as i32 {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let distance = (px - px.clamp(a, b)).hypot(py - middle);
+            blend(frame, width, x, y, color, alpha * (radius - distance + 0.5).clamp(0.0, 1.0));
+        }
+    }
+}
+
+// la barra de tiempo. Con `wave` (segundos, altura de 0 a 1) es gruesa, con bolita grande y la ola encima
+fn draw_bar(frame: &mut [u32], width: i32, bar: Rect, part: f32, wave: Option<(f32, f32)>, color: Rgb, scale: f32) {
+    let white = [255.0, 255.0, 255.0];
+    let (thick, knob, lit, dot) = match wave {
+        Some(_) => (9.0 * scale, 10.0 * scale, color, color),
+        // sin ola: la barra fina y azul de windows
+        None => (4.0 * scale, 6.0 * scale, [0.0, 176.0, 255.0], white),
+    };
+    let (left, right) = (bar.left as f32, bar.right as f32);
+    let middle = (bar.top + bar.bottom) as f32 / 2.0;
+    let head = left + (right - left) * part.clamp(0.0, 1.0);
+    capsule(frame, width, left, right, middle, thick / 2.0, white, 0.28);
+    capsule(frame, width, left, head.max(left + thick), middle, thick / 2.0, lit, 1.0);
+
+    if let Some((time, amp)) = wave {
+        let length = head - left;
+        let base = middle - thick / 2.0 + 0.5;
+        let rise = 12.0 * scale * amp * (length / (60.0 * scale)).min(1.0);
+        for (phase, alpha) in [(2.4, 0.4), (0.0, 1.0)] {
+            for x in left as i32..head as i32 {
+                let u = (x as f32 + 0.5 - left) / length.max(1.0);
+                let top = base - rise * crate::wave::height(u, time, phase);
+                for y in top.floor() as i32..base.ceil() as i32 {
+                    let cover = (y as f32 + 1.0 - top).clamp(0.0, 1.0);
+                    blend(frame, width, x, y, color, alpha * cover);
+                }
+            }
+        }
+    }
+    capsule(frame, width, head - knob, head + knob, middle, knob, dot, 1.0);
 }
 
 // ---------- la ventana ----------
@@ -318,7 +386,6 @@ extern "system" {
     fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
     fn LoadCursorW(instance: *mut c_void, name: *const u16) -> *mut c_void;
     fn DrawTextW(hdc: *mut c_void, text: *const u16, len: i32, rect: *mut Rect, format: u32) -> i32;
-    fn FillRect(hdc: *mut c_void, rect: *const Rect, brush: *mut c_void) -> i32;
     fn GetDpiForSystem() -> u32;
     fn SetCapture(hwnd: *mut c_void) -> *mut c_void;
     fn ReleaseCapture() -> i32;
@@ -338,9 +405,6 @@ extern "system" {
     fn CreateFontW(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, out_precision: u32, clip_precision: u32, quality: u32, pitch: u32, face: *const u16) -> *mut c_void;
     fn SetBkMode(hdc: *mut c_void, mode: i32) -> i32;
     fn SetTextColor(hdc: *mut c_void, color: u32) -> u32;
-    fn CreateSolidBrush(color: u32) -> *mut c_void;
-    fn GetStockObject(index: i32) -> *mut c_void;
-    fn Ellipse(hdc: *mut c_void, left: i32, top: i32, right: i32, bottom: i32) -> i32;
 }
 
 #[link(name = "shell32")]
@@ -364,12 +428,29 @@ struct State {
     ticks_left: Cell<i32>,
     // mientras se arrastra la barra: la parte de la canción donde va el ratón, de 0 a 1
     drag: Cell<Option<f64>>,
+    // la ola: si está activada, su color, cuándo nació la ventanita, su altura actual y el último avance visto
+    wave: bool,
+    color: Rgb,
+    born: Instant,
+    amp: Cell<f32>,
+    moved: Cell<(f64, Instant)>,
+    scale: f32,
 }
 
 impl State {
     fn part_at(&self, x: i32) -> f64 {
         let bar = self.layout.bar;
         ((x - bar.left) as f64 / (bar.right - bar.left).max(1) as f64).clamp(0.0, 1.0)
+    }
+
+    // la ola sube mientras la canción avanza y se aplana si se queda quieta (en pausa)
+    fn step_wave(&self) {
+        let position = crate::notify::latest().0;
+        if (position - self.moved.get().0).abs() > 0.01 {
+            self.moved.set((position, Instant::now()));
+        }
+        let target = if self.moved.get().1.elapsed().as_secs_f32() < 1.6 { 1.0 } else { 0.0 };
+        self.amp.set(self.amp.get() + (target - self.amp.get()) * 0.08);
     }
 
     fn keep_open(&self) {
@@ -430,31 +511,16 @@ unsafe fn paint(hwnd: *mut c_void, state: &State) {
         important: 0,
         colors: [0],
     };
-    SetDIBitsToDevice(dc, 0, 0, l.width as u32, l.height as u32, 0, 0, 0, l.height as u32, state.canvas.as_ptr().cast(), &info, 0);
-
     let (mut position, duration) = crate::notify::latest();
     let mut part = if duration.is_finite() && duration > 0.0 { (position / duration).clamp(0.0, 1.0) } else { 0.0 };
     if let Some(dragged) = state.drag.get() {
         part = dragged;
         position = dragged * duration;
     }
-    let filled = Rect { right: l.bar.left + ((l.bar.right - l.bar.left) as f64 * part) as i32, ..l.bar };
-    // el azul de la barra de windows
-    let brush = CreateSolidBrush(0x00FF_B000);
-    FillRect(dc, &filled, brush);
-    DeleteObject(brush);
-
-    // la bolita que se arrastra
-    let radius = (l.bar.bottom - l.bar.top) * 3 / 2;
-    let middle = (l.bar.top + l.bar.bottom) / 2;
-    let knob = CreateSolidBrush(WHITE);
-    let old_brush = SelectObject(dc, knob);
-    // 8 es "sin borde"
-    let old_pen = SelectObject(dc, GetStockObject(8));
-    Ellipse(dc, filled.right - radius, middle - radius, filled.right + radius + 1, middle + radius + 1);
-    SelectObject(dc, old_pen);
-    SelectObject(dc, old_brush);
-    DeleteObject(knob);
+    let mut frame = state.canvas.clone();
+    let wave = state.wave.then(|| (state.born.elapsed().as_secs_f32(), state.amp.get()));
+    draw_bar(&mut frame, l.width, l.bar, part as f32, wave, state.color, state.scale);
+    SetDIBitsToDevice(dc, 0, 0, l.width as u32, l.height as u32, 0, 0, 0, l.height as u32, frame.as_ptr().cast(), &info, 0);
 
     SetBkMode(dc, 1);
     let [normal, big, small] = state.fonts;
@@ -529,6 +595,7 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
         WM_TIMER => {
             let done = STATE.with(|s| {
                 let Some(state) = s.get() else { return true };
+                state.step_wave();
                 if state.drag.get().is_some() {
                     // si se soltó fuera de la ventanita, windows no avisa: se mira aquí
                     if let Some(at) = cursor_x(hwnd).map(|x| state.part_at(x)) {
@@ -645,6 +712,7 @@ fn run(id: u64, title: String, subtitle: String, cover: Option<PathBuf>, simple:
         return;
     }
 
+    let color = wave_color(art.as_deref());
     let face = wide("Segoe UI");
     let font = |size: f32, weight: i32| unsafe { CreateFontW(-(size * scale).round() as i32, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr()) };
     let fonts = [font(14.0, 400), font(16.0, 600), font(12.0, 400)];
@@ -660,6 +728,12 @@ fn run(id: u64, title: String, subtitle: String, cover: Option<PathBuf>, simple:
             fonts,
             ticks_left: Cell::new((SECS * 1000.0) as i32 / TICK_MS as i32),
             drag: Cell::new(None),
+            wave: WAVE.load(Ordering::SeqCst),
+            color,
+            born: Instant::now(),
+            amp: Cell::new(0.0),
+            moved: Cell::new((-1.0, Instant::now())),
+            scale,
         });
     });
 

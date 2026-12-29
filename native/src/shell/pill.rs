@@ -96,6 +96,16 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
     let rail = div().absolute(None, Some(0.0), Some(0.0), Some(0.0)).h(thick).radius(thick * 0.5).bg(Color::WHITE.with_alpha(0.12)).clip().child(
         div().absolute(Some(0.0), None, Some(0.0), Some(0.0)).w_pct(progress.clamp(0.0, 1.0)).bg(Color::WHITE.with_alpha(0.92)),
     );
+    // SwiftTube: la ola sobre la línea; sube al sonar y se aplana al pausar
+    let part = progress;
+    let wave_on = super::settings_prefs::wave_bar_enabled(&shell.settings);
+    let amp = ui.flag(id("pill-wave"), wave_on && shell.playing(), 0.5);
+    let wave_time = if super::settings_prefs::animations_enabled(&shell.settings) { ui.time() } else { 0.0 };
+    let (wave_side, wave_bottom) = if super::seekbar::themed() { (18.0, 14.0) } else { (22.0, 7.0 + thick * 0.5) };
+    let wave = div()
+        .absolute(None, Some(wave_side), Some(wave_bottom), Some(wave_side))
+        .h(thick * 0.5 + 10.0)
+        .child(super::seekbar::wave(part, thick, amp, wave_time).w_full().h_full());
     // SwiftTube: en los temas con barrita propia va una línea con la perilla del tema (la caja sube un poco para que quepa)
     let progress = if super::seekbar::themed() {
         let fill = super::seekbar::bar(progress, shell.loaded_fraction(), thick, 18.0).w_full().h_full();
@@ -121,6 +131,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         .child(transport)
         .child(div().size(1.0, 18.0).no_shrink().margin(0.0, 3.0, 0.0, 3.0).bg(Color::WHITE.with_alpha(0.16)))
         .child(modes)
+        .child(wave)
         .child(progress);
 
     // narrow windows keep the pill clear of the traffic lights, corner nav and custom window buttons

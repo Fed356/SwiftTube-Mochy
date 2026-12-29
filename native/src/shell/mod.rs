@@ -1134,6 +1134,10 @@ impl Shell {
         if !self.full_open && self.tab == Tab::Local && self.local.scanning {
             push(Duration::from_millis(60));
         }
+        // SwiftTube: la ola del mini reproductor se mueve a 30 hz
+        if !self.full_open && self.playing() && settings_prefs::wave_bar_enabled(&self.settings) && settings_prefs::animations_enabled(&self.settings) {
+            push(Duration::from_millis(33));
+        }
         if self.playing() {
             // a 2px progress line moves less than a pixel every 250ms, so 4hz looks identical and keeps idle gpu near zero
             push(Duration::from_millis(250));

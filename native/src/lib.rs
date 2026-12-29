@@ -25,6 +25,7 @@ mod transport;
 mod tray;
 mod ui;
 mod video;
+mod wave;
 mod widgets;
 mod ytdlp;
 

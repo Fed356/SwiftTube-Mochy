@@ -5,7 +5,7 @@ use super::settings_integrations::{self, IntegrationsUi};
 use super::settings_prefs::{
     animated_covers_enabled, animations_enabled, autoplay_enabled, background_restriction_enabled, blur_enabled, blur_quality, build_eq_settings,
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
-    notifications_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref,
+    notifications_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, wave_bar_enabled,
     yt_video_enabled, Category, EQ_LABELS, EQ_PRESETS,
 };
 use super::transition_picture;
@@ -1090,6 +1090,14 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
     let note = ("Carátula pequeña junto al texto y botones con icono", TEXT_SECONDARY);
     let (r_simple, f_simple) = toggle_row_note(ui, id("nt-simple"), Some("list"), "Modo simple", note, simple);
 
+    let wave = wave_bar_enabled(&shell.settings);
+    let wave_note = ("La barra de tiempo del mini reproductor y de la ventanita se mueve como una ola", TEXT_SECONDARY);
+    let (r_wave, f_wave) = toggle_row_note(ui, id("nt-wave"), Some("radio"), "Efecto de ola", wave_note, wave);
+    if f_wave {
+        set_pref(&mut shell.settings, &["notifications", "wave"], json!(!wave));
+        *dirty = true;
+    }
+
     if f_on {
         set_pref(&mut shell.settings, &["notifications", "enabled"], json!(!on));
         *dirty = true;
@@ -1111,7 +1119,9 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
             .child_if(on, row_divider)
             .child_if(on, || r_popup)
             .child_if(show_simple, row_divider)
-            .child_if(show_simple, || r_simple),
+            .child_if(show_simple, || r_simple)
+            .child(row_divider())
+            .child(r_wave),
     )
 }
 
