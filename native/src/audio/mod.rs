@@ -223,7 +223,9 @@ impl Player {
         true
     }
 
+    #[track_caller]
     pub fn stop(&mut self) {
+        crate::diag::log(&format!("musica detenida desde {}", std::panic::Location::caller()));
         self.let_go(None);
         self.send(Command::Stop);
     }
@@ -245,7 +247,12 @@ impl Player {
         self.output = None;
     }
 
+    #[track_caller]
     pub fn set_paused(&self, paused: bool) {
+        // para saber quién pausó, queda anotado en mochy.log
+        if paused && !self.paused() {
+            crate::diag::log(&format!("musica en pausa desde {}", std::panic::Location::caller()));
+        }
         self.shared.paused.store(paused, Ordering::Release);
     }
 

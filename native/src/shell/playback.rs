@@ -369,6 +369,7 @@ impl Shell {
         self.push_player_mirror(true);
     }
 
+    #[track_caller]
     pub fn toggle_play(&mut self) {
         if self.steered().is_some() {
             return self.backend.link_remote_command("toggle", None);
@@ -403,6 +404,7 @@ impl Shell {
     }
 
     // pauses without ever starting playback, for media keys and mpris, here or on the steered phone
+    #[track_caller]
     pub fn pause_playback(&mut self) {
         if let Some(playing) = self.steered().map(|r| r.playing) {
             if playing {
@@ -418,6 +420,7 @@ impl Shell {
     }
 
     // unloads the song but keeps the queue, so play starts it again from the top, and a steered phone only pauses
+    #[track_caller]
     pub fn stop_playback(&mut self) {
         if self.steered().is_some() {
             return self.pause_playback();

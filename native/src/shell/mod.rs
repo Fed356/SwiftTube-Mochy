@@ -933,6 +933,9 @@ impl Shell {
 
     // the window was covered, minimised or shown again, and animated covers rest while nobody can see them
     pub fn set_hidden(&mut self, hidden: bool) {
+        if hidden != self.hidden {
+            crate::diag::log(if hidden { "ventana oculta" } else { "ventana visible" });
+        }
         self.hidden = hidden;
         if hidden {
             self.pause_decoders();

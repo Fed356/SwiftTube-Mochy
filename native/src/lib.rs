@@ -424,7 +424,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Touch(touch) => r.touch(touch, scale),
             WindowEvent::ModifiersChanged(m) => r.modifiers = m.state(),
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+            // al volver a la ventana windows repite como pulsadas las teclas que cree apretadas: esas no las pulsaste tú
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if event.state == ElementState::Pressed => {
                 // f11 on desktop and ctrl+cmd+f on mac toggle real os fullscreen even while typing in a field
                 if !event.repeat && !system::MOBILE {
                     let toggle_fs = match &event.logical_key {
