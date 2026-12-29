@@ -12,6 +12,8 @@ const SECS: f64 = 7.0;
 // medidas a 100% de escala; con otra escala de windows se multiplican
 const WIDTH: f32 = 364.0;
 const HERO: f32 = 180.0;
+// radio de las esquinas
+const RADIUS: f32 = 16.0;
 const TICK_MS: u32 = 33;
 
 // cada ventanita nueva (o el cierre de la app) sube el número y la anterior se cierra sola
@@ -32,6 +34,13 @@ static WAVE: AtomicBool = AtomicBool::new(true);
 
 pub(crate) fn set_wave(on: bool) {
     WAVE.store(on, Ordering::SeqCst);
+}
+
+// el ajuste "Bordes redondeados", que llega igual
+static ROUNDED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_rounded(on: bool) {
+    ROUNDED.store(on, Ordering::SeqCst);
 }
 
 pub(crate) fn show(title: String, subtitle: String, cover: Option<PathBuf>, simple: bool) {
@@ -318,6 +327,21 @@ fn draw_bar(frame: &mut [u32], width: i32, bar: Rect, part: f32, wave: Option<(f
     capsule(frame, width, head - knob, head + knob, middle, knob, dot, 1.0);
 }
 
+// redondea las esquinas: deja cada píxel con su transparencia (ya multiplicada, como la pide windows), con el borde suavizado
+fn round_corners(pixels: &mut [u32], width: i32, radius: f32) {
+    let width = width.max(1);
+    let height = pixels.len() as i32 / width;
+    for (i, pixel) in pixels.iter_mut().enumerate() {
+        let (x, y) = ((i as i32 % width) as f32 + 0.5, (i as i32 / width) as f32 + 0.5);
+        // cuánto se mete el píxel en la zona de una esquina, en cada dirección
+        let dx = (radius - x).max(x - (width as f32 - radius)).max(0.0);
+        let dy = (radius - y).max(y - (height as f32 - radius)).max(0.0);
+        let cover = if dx > 0.0 && dy > 0.0 { (radius - dx.hypot(dy) + 0.5).clamp(0.0, 1.0) } else { 1.0 };
+        let v = |shift: u32| (((*pixel >> shift) & 255) as f32 * cover).round() as u32;
+        *pixel = (((255.0 * cover).round() as u32) << 24) | (v(16) << 16) | (v(8) << 8) | v(0);
+    }
+}
+
 // ---------- la explosión de partículas ----------
 
 // un número de 0 a 1 que parece al azar pero siempre es el mismo para el mismo trocito
@@ -348,7 +372,7 @@ fn scatter(out: &mut [u32], out_width: i32, shot: &[u32], width: i32, margin: i3
                 // todavía no le toca: el trocito sigue en su sitio, tal cual
                 for y in cy..(cy + cell).min(height) {
                     for x in cx..(cx + cell).min(width) {
-                        put(margin + x, margin + y, shot[(y * width + x) as usize] | 0xFF00_0000);
+                        put(margin + x, margin + y, shot[(y * width + x) as usize]);
                     }
                 }
                 continue;
@@ -366,6 +390,10 @@ fn scatter(out: &mut [u32], out_width: i32, shot: &[u32], width: i32, margin: i3
             let y = margin + cy + (angle.sin() * reach * ease - 60.0 * scale * t * t).round() as i32;
             let size = (cell as f32 * (1.0 - 0.65 * t)).round().max(1.0) as i32;
             let color = shot[((cy + cell / 2).min(height - 1) * width + (cx + cell / 2).min(width - 1)) as usize];
+            // fuera de las esquinas redondeadas no hay nada que soltar
+            if color >> 24 == 0 {
+                continue;
+            }
             // un destello al soltarse, y luego se apaga
             let spark = (1.0 - t * 4.0).max(0.0) * 0.6;
             let alpha = 1.0 - t * t;
@@ -409,16 +437,6 @@ struct Msg {
     time: u32,
     x: i32,
     y: i32,
-}
-
-#[repr(C)]
-struct PaintStruct {
-    hdc: *mut c_void,
-    erase: i32,
-    paint: Rect,
-    restore: i32,
-    update: i32,
-    reserved: [u8; 32],
 }
 
 #[repr(C)]
@@ -468,9 +486,6 @@ extern "system" {
     fn DispatchMessageW(msg: *const Msg) -> isize;
     fn PostQuitMessage(code: i32);
     fn SetTimer(hwnd: *mut c_void, id: usize, elapse: u32, callback: *const c_void) -> usize;
-    fn InvalidateRect(hwnd: *mut c_void, rect: *const Rect, erase: i32) -> i32;
-    fn BeginPaint(hwnd: *mut c_void, paint: *mut PaintStruct) -> *mut c_void;
-    fn EndPaint(hwnd: *mut c_void, paint: *const PaintStruct) -> i32;
     fn SystemParametersInfoW(action: u32, param: u32, data: *mut c_void, ini: u32) -> i32;
     fn GetCursorPos(point: *mut Point) -> i32;
     fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
@@ -482,20 +497,17 @@ extern "system" {
     fn GetAsyncKeyState(key: i32) -> i16;
     fn GetSystemMetrics(index: i32) -> i32;
     fn SetWindowPos(hwnd: *mut c_void, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
-    fn SetLayeredWindowAttributes(hwnd: *mut c_void, key: u32, alpha: u8, flags: u32) -> i32;
     fn UpdateLayeredWindow(hwnd: *mut c_void, screen: *mut c_void, position: *const Point, size: *const Size, source: *mut c_void, source_point: *const Point, key: u32, blend: *const Blend, flags: u32) -> i32;
 }
 
 #[link(name = "gdi32")]
 extern "system" {
     fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void;
-    fn CreateCompatibleBitmap(hdc: *mut c_void, width: i32, height: i32) -> *mut c_void;
     fn SelectObject(hdc: *mut c_void, object: *mut c_void) -> *mut c_void;
     fn DeleteObject(object: *mut c_void) -> i32;
     fn DeleteDC(hdc: *mut c_void) -> i32;
     fn CreateDIBSection(hdc: *mut c_void, info: *const BitmapInfo, usage: u32, bits: *mut *mut c_void, section: *mut c_void, offset: u32) -> *mut c_void;
     fn GdiFlush() -> i32;
-    fn BitBlt(dest: *mut c_void, x: i32, y: i32, width: i32, height: i32, src: *mut c_void, src_x: i32, src_y: i32, rop: u32) -> i32;
     fn SetDIBitsToDevice(hdc: *mut c_void, x: i32, y: i32, width: u32, height: u32, src_x: i32, src_y: i32, start: u32, lines: u32, bits: *const c_void, info: *const BitmapInfo, usage: u32) -> i32;
     fn CreateFontW(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, out_precision: u32, clip_precision: u32, quality: u32, pitch: u32, face: *const u16) -> *mut c_void;
     fn SetBkMode(hdc: *mut c_void, mode: i32) -> i32;
@@ -525,6 +537,10 @@ struct State {
     drag: Cell<Option<f64>>,
     // mientras se arrastra la ventanita: dónde estaba el ratón al agarrarla y dónde estaba ella
     swipe: Cell<Option<(i32, i32, i32)>>,
+    // lo opaca que se ve, de 0 a 255
+    alpha: Cell<u8>,
+    // radio de las esquinas; 0 si van rectas
+    radius: f32,
     // la ola: si está activada, su color, cuándo nació la ventanita, su altura actual y el último avance visto
     wave: bool,
     color: Rgb,
@@ -640,20 +656,18 @@ impl Drop for Surface {
     }
 }
 
-unsafe fn paint(hwnd: *mut c_void, state: &State) {
+// dibuja la ventanita con sus esquinas redondas y se la entrega a windows
+unsafe fn present(hwnd: *mut c_void, state: &State) {
     let l = &state.layout;
-    let mut ps: PaintStruct = std::mem::zeroed();
-    let screen = BeginPaint(hwnd, &mut ps);
-    // se dibuja en memoria y se copia de una vez, para que la barra no parpadee
-    let dc = CreateCompatibleDC(screen);
-    let bitmap = CreateCompatibleBitmap(screen, l.width, l.height);
-    let old = SelectObject(dc, bitmap);
-    render(dc, state);
-    BitBlt(screen, 0, 0, l.width, l.height, dc, 0, 0, 0x00CC_0020);
-    SelectObject(dc, old);
-    DeleteObject(bitmap);
-    DeleteDC(dc);
-    EndPaint(hwnd, &ps);
+    let Some(mut shot) = Surface::new(l.width, l.height) else { return };
+    render(shot.dc, state);
+    GdiFlush();
+    round_corners(shot.pixels(), l.width, state.radius);
+    let size = Size { width: l.width, height: l.height };
+    let origin = Point { x: 0, y: 0 };
+    // mezcla con la transparencia de cada píxel y la general (la del arrastre)
+    let blend = Blend { op: 0, flags: 0, alpha: state.alpha.get(), format: 1 };
+    UpdateLayeredWindow(hwnd, std::ptr::null_mut(), std::ptr::null(), &size, shot.dc, &origin, 0, &blend, 2);
 }
 
 // dibuja la ventanita entera
@@ -718,7 +732,8 @@ unsafe fn slide(hwnd: *mut c_void, state: &State) {
     let gone = (moved.abs() as f32 / state.layout.width.max(1) as f32).min(1.0);
     // sin cambiar tamaño, orden ni foco; la altura no se toca: solo izquierda y derecha
     SetWindowPos(hwnd, 0, left + moved, top, 0, 0, 0x0001 | 0x0004 | 0x0010);
-    SetLayeredWindowAttributes(hwnd, 0, (255.0 * (1.0 - 0.8 * gone)) as u8, 2);
+    state.alpha.set((255.0 * (1.0 - 0.8 * gone)) as u8);
+    present(hwnd, state);
 }
 
 // al soltarla: si se arrastró lo suficiente termina de salirse y devuelve true; si no, vuelve a su sitio
@@ -731,7 +746,8 @@ unsafe fn let_go(hwnd: *mut c_void, state: &State) -> bool {
     let width = state.layout.width.max(1);
     if moved.abs() < width / 5 {
         SetWindowPos(hwnd, 0, left, top, 0, 0, 0x0001 | 0x0004 | 0x0010);
-        SetLayeredWindowAttributes(hwnd, 0, 255, 2);
+        state.alpha.set(255);
+        present(hwnd, state);
         state.keep_open();
         return false;
     }
@@ -739,7 +755,8 @@ unsafe fn let_go(hwnd: *mut c_void, state: &State) -> bool {
     for step in 1..=8 {
         let x = left + moved + moved.signum() * width * step / 8;
         SetWindowPos(hwnd, 0, x, top, 0, 0, 0x0001 | 0x0004 | 0x0010);
-        SetLayeredWindowAttributes(hwnd, 0, (255.0 * from * (1.0 - step as f32 / 8.0)) as u8, 2);
+        state.alpha.set((255.0 * from * (1.0 - step as f32 / 8.0)) as u8);
+        present(hwnd, state);
         std::thread::sleep(std::time::Duration::from_millis(14));
     }
     true
@@ -755,6 +772,7 @@ unsafe fn disintegrate(hwnd: *mut c_void, state: &State) {
     let Some(mut shot) = Surface::new(l.width, l.height) else { return };
     render(shot.dc, state);
     GdiFlush();
+    round_corners(shot.pixels(), l.width, state.radius);
     let margin = (220.0 * state.scale).round() as i32;
     let size = Size { width: l.width + 2 * margin, height: l.height + 2 * margin };
     let Some(mut air) = Surface::new(size.width, size.height) else { return };
@@ -801,7 +819,6 @@ unsafe fn disintegrate(hwnd: *mut c_void, state: &State) {
 
 unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usize, lparam: isize) -> isize {
     const WM_DESTROY: u32 = 0x0002;
-    const WM_PAINT: u32 = 0x000F;
     const WM_ERASEBKGND: u32 = 0x0014;
     const WM_MOUSEACTIVATE: u32 = 0x0021;
     const WM_TIMER: u32 = 0x0113;
@@ -818,14 +835,6 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
         WM_DESTROY => {
             let _ = ON_SCREEN.compare_exchange(hwnd, std::ptr::null_mut(), Ordering::SeqCst, Ordering::SeqCst);
             PostQuitMessage(0);
-            0
-        }
-        WM_PAINT => {
-            STATE.with(|s| {
-                if let Some(state) = s.get() {
-                    paint(hwnd, state);
-                }
-            });
             0
         }
         WM_TIMER => {
@@ -863,7 +872,11 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
             if done {
                 DestroyWindow(hwnd);
             } else {
-                InvalidateRect(hwnd, std::ptr::null(), 0);
+                STATE.with(|s| {
+                    if let Some(state) = s.get() {
+                        present(hwnd, state);
+                    }
+                });
             }
             0
         }
@@ -877,7 +890,7 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
                 if grab.has(x, y) && crate::notify::latest().1 > 0.0 {
                     SetCapture(hwnd);
                     state.drag.set(Some(state.part_at(x)));
-                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                    present(hwnd, state);
                     return;
                 }
                 // desde cualquier otro sitio que no sea un botón se arrastra la ventanita entera
@@ -900,7 +913,7 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
                 slide(hwnd, state);
                 if state.drag.get().is_some() {
                     state.drag.set(Some(state.part_at(x)));
-                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                    present(hwnd, state);
                 }
             });
             0
@@ -911,7 +924,7 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
                 let Some(state) = s.get().filter(|state| state.drag.get().is_some()) else { return false };
                 ReleaseCapture();
                 state.drop_bar(state.part_at(x));
-                InvalidateRect(hwnd, std::ptr::null(), 0);
+                present(hwnd, state);
                 true
             });
             // soltar la barra encima de un botón no lo pulsa
@@ -999,6 +1012,8 @@ fn run(id: u64, title: String, subtitle: String, cover: Option<PathBuf>, simple:
             ticks_left: Cell::new((SECS * 1000.0) as i32 / TICK_MS as i32),
             drag: Cell::new(None),
             swipe: Cell::new(None),
+            alpha: Cell::new(255),
+            radius: if ROUNDED.load(Ordering::SeqCst) { RADIUS * scale } else { 0.0 },
             wave: WAVE.load(Ordering::SeqCst),
             color,
             born: Instant::now(),
@@ -1048,7 +1063,11 @@ fn run(id: u64, title: String, subtitle: String, cover: Option<PathBuf>, simple:
             std::ptr::null_mut(),
         );
         if !hwnd.is_null() {
-            SetLayeredWindowAttributes(hwnd, 0, 255, 2);
+            STATE.with(|s| {
+                if let Some(state) = s.get() {
+                    present(hwnd, state);
+                }
+            });
             ShowWindow(hwnd, 4);
             ON_SCREEN.store(hwnd, Ordering::SeqCst);
             SetTimer(hwnd, 1, TICK_MS, std::ptr::null());

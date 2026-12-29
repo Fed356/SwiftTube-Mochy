@@ -138,6 +138,7 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Notificaciones de la canción", keywords: "notificacion aviso panel centro de actividades cancion", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Ventanita al cambiar de canción", keywords: "popup aviso minimizada notificacion", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Efecto de ola", keywords: "ola onda wave barra progreso mini reproductor ventanita", cat: Category::Notifications, sub: None },
+    SearchEntry { title: "Bordes redondeados", keywords: "esquinas redondas ventanita windows 10 rounded", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Modo simple de notificaciones", keywords: "simple compacto caratula pequeña botones iconos", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Tema", keywords: "theme skin miku hatsune original mochy bailarina dancer chibi", cat: Category::Appearance, sub: None },
     SearchEntry { title: "Avance automático del carrusel de Inicio", keywords: "hero carousel", cat: Category::Appearance, sub: None },
@@ -394,6 +395,11 @@ pub(crate) fn notifications_simple_mode(s: &AppSettings) -> bool {
 // el volumen del mini reproductor de pie en vez de acostado
 pub(crate) fn volume_vertical(s: &AppSettings) -> bool {
     pref_bool(s, &["playback", "volumeVertical"], false)
+}
+
+// la ventanita con las esquinas redondeadas
+pub(crate) fn rounded_popup_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["notifications", "rounded"], false)
 }
 
 // la barra de tiempo con efecto de ola, en el mini reproductor y en la ventanita

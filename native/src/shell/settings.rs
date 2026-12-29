@@ -6,7 +6,7 @@ use super::settings_prefs::{
     animated_covers_enabled, animations_enabled, autoplay_enabled, background_restriction_enabled, blur_enabled, blur_quality, build_eq_settings,
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
     notifications_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, volume_vertical, wave_bar_enabled,
-    yt_video_enabled, Category, EQ_LABELS, EQ_PRESETS,
+    yt_video_enabled, rounded_popup_enabled, Category, EQ_LABELS, EQ_PRESETS,
 };
 use super::transition_picture;
 use super::Shell;
@@ -1105,6 +1105,14 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
         *dirty = true;
     }
 
+    let rounded = rounded_popup_enabled(&shell.settings);
+    let rounded_note = ("Usa esta opción si usas Windows 10 o un sistema sin soporte para ventanas redondeadas", TEXT_SECONDARY);
+    let (r_round, f_round) = toggle_row_note(ui, id("nt-rounded"), Some("winMax"), "Bordes redondeados", rounded_note, rounded);
+    if f_round {
+        set_pref(&mut shell.settings, &["notifications", "rounded"], json!(!rounded));
+        *dirty = true;
+    }
+
     if f_on {
         set_pref(&mut shell.settings, &["notifications", "enabled"], json!(!on));
         *dirty = true;
@@ -1128,7 +1136,9 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
             .child_if(show_simple, row_divider)
             .child_if(show_simple, || r_simple)
             .child(row_divider())
-            .child(r_wave),
+            .child(r_wave)
+            .child(row_divider())
+            .child(r_round),
     )
 }
 
