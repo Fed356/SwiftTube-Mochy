@@ -24,6 +24,8 @@ mod popup;
 mod desktop;
 #[cfg(windows)]
 mod popup_anim;
+#[cfg(windows)]
+mod volume_osd;
 mod shell;
 mod system;
 mod theme;

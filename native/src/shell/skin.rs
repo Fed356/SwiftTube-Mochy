@@ -387,6 +387,23 @@ pub(crate) fn load_custom_file(name: &str) -> Option<Vec<u8>> {
     None
 }
 
+// la foto del final de la barra del panel de volumen: la de Personalización y, si no hay, la del tema
+#[cfg(windows)]
+pub(crate) fn osd_photo(skin: Skin) -> Vec<u8> {
+    load_custom_file("custom_chibi").unwrap_or_else(|| {
+        let theme = match skin {
+            Skin::Mochy => KNOB_MOCHY,
+            Skin::Miku => KNOB_MIKU,
+            Skin::Nakano => KNOB_NAKANO,
+            Skin::Mai => CHIBI_MAI,
+            Skin::Marin => CHIBI_MARIN,
+            Skin::Ado => CHIBI_ADO,
+            Skin::Original | Skin::Custom => CHIBI_ORIGINAL,
+        };
+        theme.to_vec()
+    })
+}
+
 // descomprime y premultiplica; se puede llamar desde cualquier hilo
 fn decode(bytes: &[u8]) -> Decoded {
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();

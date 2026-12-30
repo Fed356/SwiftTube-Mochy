@@ -32,7 +32,7 @@ mod settings_prefs;
 mod playlist_form;
 mod seekbar;
 mod sheet;
-mod skin;
+pub(crate) mod skin;
 mod sleep_timer;
 mod song_details;
 mod steer;
@@ -719,6 +719,9 @@ impl Shell {
     #[cfg(windows)]
     fn sync_overlay(&self) {
         use std::hash::{Hash, Hasher};
+        // SwiftTube: el panel de volumen sabe qué suena
+        let (title, artist, cover) = self.current.as_ref().map_or_else(Default::default, |s| (s.title.clone(), s.artist_names(), s.thumbnail.clone()));
+        crate::volume_osd::set_song(title, artist, cover, self.playing());
         let card = settings_prefs::overlay_enabled(&self.settings);
         let desk = settings_prefs::desktop_lyrics_enabled(&self.settings);
         if !card {
@@ -961,6 +964,8 @@ impl Shell {
     #[cfg(windows)]
     pub fn start_media_keys(&mut self) {
         self.media_keys = Some(crate::media_keys::start(self.wake.clone()));
+        // SwiftTube: el panel de volumen propio, en lugar del de windows
+        crate::volume_osd::start();
     }
 
     #[cfg(windows)]
