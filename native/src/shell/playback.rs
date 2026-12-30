@@ -361,7 +361,15 @@ impl Shell {
         // SwiftTube: la notificación del panel se actualiza con cada canción nueva; si además no puedes ver la
         // ventana (minimizada, en la bandeja o tapada), salta como ventanita. Todo se apaga en Ajustes → Notificaciones
         if super::settings_prefs::notifications_enabled(&self.settings) {
-            let popup = self.hidden && super::settings_prefs::notifications_popup_enabled(&self.settings);
+            #[allow(unused_mut)]
+            let mut popup = self.hidden && super::settings_prefs::notifications_popup_enabled(&self.settings);
+            // con otra app a pantalla completa tampoco se ve la nuestra, aunque no esté minimizada
+            #[cfg(windows)]
+            {
+                let over = super::settings_prefs::notifications_fullscreen_enabled(&self.settings);
+                crate::popup::set_fullscreen(over);
+                popup |= over && super::settings_prefs::notifications_popup_enabled(&self.settings) && crate::popup::other_app_fullscreen();
+            }
             let simple = super::settings_prefs::notifications_simple_mode(&self.settings);
             #[cfg(windows)]
             crate::popup::set_wave(super::settings_prefs::wave_bar_enabled(&self.settings));

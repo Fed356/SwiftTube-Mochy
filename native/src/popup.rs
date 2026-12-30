@@ -43,6 +43,54 @@ pub(crate) fn set_rounded(on: bool) {
     ROUNDED.store(on, Ordering::SeqCst);
 }
 
+// el ajuste "Mostrar notificaciones en apps en pantalla completa"
+static FULLSCREEN: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_fullscreen(on: bool) {
+    FULLSCREEN.store(on, Ordering::SeqCst);
+}
+
+// windows avisa de que hay algo a pantalla completa (2), un juego (3) o una presentación (4)
+fn busy_screen() -> bool {
+    let mut busy = 0;
+    unsafe { SHQueryUserNotificationState(&mut busy) == 0 && (2..=4).contains(&busy) }
+}
+
+// otra app, no la nuestra, está al frente ocupando la pantalla entera
+pub(crate) fn other_app_fullscreen() -> bool {
+    unsafe {
+        let front = GetForegroundWindow();
+        if front.is_null() {
+            return false;
+        }
+        let mut owner = 0u32;
+        GetWindowThreadProcessId(front, &mut owner);
+        if owner == GetCurrentProcessId() {
+            return false;
+        }
+        // el escritorio también mide toda la pantalla y no cuenta
+        let mut name = [0u16; 64];
+        let length = GetClassNameW(front, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
+        let class = String::from_utf16_lossy(&name[..length.min(name.len())]);
+        if class == "Progman" || class == "WorkerW" {
+            return false;
+        }
+        if busy_screen() {
+            return true;
+        }
+        // por si windows no lo avisa (videos o juegos sin bordes): la ventana cubre todo su monitor
+        let mut window = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+        let none = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut monitor = MonitorInfo { size: std::mem::size_of::<MonitorInfo>() as u32, monitor: none, work: none, flags: 0 };
+        GetWindowRect(front, &mut window) != 0
+            && GetMonitorInfoW(MonitorFromWindow(front, 2), &mut monitor) != 0
+            && window.left <= monitor.monitor.left
+            && window.top <= monitor.monitor.top
+            && window.right >= monitor.monitor.right
+            && window.bottom >= monitor.monitor.bottom
+    }
+}
+
 pub(crate) fn show(title: String, subtitle: String, cover: Option<PathBuf>, simple: bool) {
     let id = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = std::thread::Builder::new().name("mochy-popup".into()).spawn(move || run(id, title, subtitle, cover, simple));
@@ -429,6 +477,14 @@ struct WndClass {
 }
 
 #[repr(C)]
+struct MonitorInfo {
+    size: u32,
+    monitor: Rect,
+    work: Rect,
+    flags: u32,
+}
+
+#[repr(C)]
 struct Msg {
     hwnd: *mut c_void,
     message: u32,
@@ -497,6 +553,11 @@ extern "system" {
     fn GetAsyncKeyState(key: i32) -> i16;
     fn GetSystemMetrics(index: i32) -> i32;
     fn SetWindowPos(hwnd: *mut c_void, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    fn GetForegroundWindow() -> *mut c_void;
+    fn GetClassNameW(hwnd: *mut c_void, name: *mut u16, max: i32) -> i32;
+    fn GetWindowThreadProcessId(hwnd: *mut c_void, process: *mut u32) -> u32;
+    fn MonitorFromWindow(hwnd: *mut c_void, flags: u32) -> *mut c_void;
+    fn GetMonitorInfoW(monitor: *mut c_void, info: *mut MonitorInfo) -> i32;
     fn UpdateLayeredWindow(hwnd: *mut c_void, screen: *mut c_void, position: *const Point, size: *const Size, source: *mut c_void, source_point: *const Point, key: u32, blend: *const Blend, flags: u32) -> i32;
 }
 
@@ -522,6 +583,7 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    fn GetCurrentProcessId() -> u32;
 }
 
 struct State {
@@ -841,6 +903,11 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
             let done = STATE.with(|s| {
                 let Some(state) = s.get() else { return true };
                 state.step_wave();
+                // algunas apps a pantalla completa se ponen encima de todo: cada medio segundo vuelve arriba
+                if FULLSCREEN.load(Ordering::SeqCst) && state.ticks_left.get() % 15 == 0 {
+                    // sin cambiar tamaño, posición ni foco
+                    SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                }
                 if state.drag.get().is_some() {
                     // si se soltó fuera de la ventanita, windows no avisa: se mira aquí
                     if let Some(at) = cursor_x(hwnd).map(|x| state.part_at(x)) {
@@ -961,9 +1028,8 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
 }
 
 fn run(id: u64, title: String, subtitle: String, cover: Option<PathBuf>, simple: bool) {
-    // como los avisos de windows: nada encima de un juego o video a pantalla completa, ni en una presentación
-    let mut busy = 0;
-    if unsafe { SHQueryUserNotificationState(&mut busy) } == 0 && (2..=4).contains(&busy) {
+    // como los avisos de windows, nada encima de la pantalla completa, salvo que se pida en Ajustes
+    if !FULLSCREEN.load(Ordering::SeqCst) && busy_screen() {
         return;
     }
     let scale = (unsafe { GetDpiForSystem() } as f32 / 96.0).clamp(1.0, 4.0);

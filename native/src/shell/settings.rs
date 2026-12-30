@@ -5,7 +5,7 @@ use super::settings_integrations::{self, IntegrationsUi};
 use super::settings_prefs::{
     animated_covers_enabled, animations_enabled, autoplay_enabled, background_restriction_enabled, blur_enabled, blur_quality, build_eq_settings,
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
-    notifications_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, volume_vertical, wave_bar_enabled,
+    notifications_enabled, notifications_fullscreen_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, volume_vertical, wave_bar_enabled,
     yt_video_enabled, rounded_popup_enabled, Category, EQ_LABELS, EQ_PRESETS,
 };
 use super::transition_picture;
@@ -1095,6 +1095,14 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
 
     let (r_on, f_on) = toggle_row(ui, id("nt-on"), Some("music"), "Mostrar la canción en las notificaciones", on);
     let (r_popup, f_popup) = toggle_row(ui, id("nt-popup"), Some("info"), "Ventanita al cambiar de canción con la app minimizada", popup);
+    let full = notifications_fullscreen_enabled(&shell.settings);
+    let full_note = ("La ventanita sale sobre videos y juegos. Si un juego no la muestra, úsalo en modo sin bordes", TEXT_SECONDARY);
+    let (r_full, f_full) = toggle_row_note(ui, id("nt-fullscreen"), Some("winMax"), "Mostrar notificaciones en apps en pantalla completa", full_note, full);
+    if f_full {
+        set_pref(&mut shell.settings, &["notifications", "fullscreen"], json!(!full));
+        *dirty = true;
+    }
+
     let note = ("Carátula pequeña junto al texto y botones con icono", TEXT_SECONDARY);
     let (r_simple, f_simple) = toggle_row_note(ui, id("nt-simple"), Some("list"), "Modo simple", note, simple);
 
@@ -1129,11 +1137,14 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
 
     // el modo simple solo cambia el aviso de Windows
     let show_simple = on && cfg!(windows);
+    let show_full = show_simple && popup;
     col().w_full().child(page_title("Notificaciones")).child(
         card_group()
             .child(r_on)
             .child_if(on, row_divider)
             .child_if(on, || r_popup)
+            .child_if(show_full, row_divider)
+            .child_if(show_full, || r_full)
             .child_if(show_simple, row_divider)
             .child_if(show_simple, || r_simple)
             .child(row_divider())

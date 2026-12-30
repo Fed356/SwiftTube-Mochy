@@ -141,6 +141,7 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Show playback buttons in top bar", keywords: "tray panel gnome top bar pill buttons controls", cat: Category::Behavior, sub: None },
     SearchEntry { title: "Notificaciones de la canción", keywords: "notificacion aviso panel centro de actividades cancion", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Ventanita al cambiar de canción", keywords: "popup aviso minimizada notificacion", cat: Category::Notifications, sub: None },
+    SearchEntry { title: "Notificaciones en pantalla completa", keywords: "fullscreen juego video ventanita encima", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Efecto de ola", keywords: "ola onda wave barra progreso mini reproductor ventanita", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Bordes redondeados", keywords: "esquinas redondas ventanita windows 10 rounded", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Modo simple de notificaciones", keywords: "simple compacto caratula pequeña botones iconos", cat: Category::Notifications, sub: None },
@@ -384,6 +385,11 @@ pub(crate) fn background_restriction_enabled(s: &AppSettings) -> bool {
 // SwiftTube: la notificación con la canción que suena, que se actualiza en el panel con cada canción nueva
 pub(crate) fn notifications_enabled(s: &AppSettings) -> bool {
     pref_bool(s, &["notifications", "enabled"], true)
+}
+
+// la ventanita también encima de videos, juegos y apps a pantalla completa
+pub(crate) fn notifications_fullscreen_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["notifications", "fullscreen"], false)
 }
 
 // además, una ventanita al cambiar de canción mientras la app no se ve
