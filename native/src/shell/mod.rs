@@ -1,5 +1,7 @@
 // the app's frame, the corner nav, sidebar rail, the page, the floating pill and the right pane, or on an iphone the page under a mini player and tabs
 
+#[cfg(windows)]
+mod anim_preview;
 mod alert;
 mod devices;
 mod integrations;
@@ -192,6 +194,8 @@ pub struct Shell {
     yt_ambient: player::VideoAmbient,
     col_canvas: Option<crate::canvas::CanvasPlayer>,
     col_canvas_image: Option<crate::gfx::ImageId>,
+    #[cfg(windows)]
+    anim_preview: anim_preview::AnimPreview,
     wake: Wake,
     // the full player's controls hide after a while of no movement during playback and come back on hover or move
     pub(crate) fp_last_pointer: Option<(f32, f32)>,
@@ -390,6 +394,8 @@ impl Shell {
             yt_ambient: player::VideoAmbient::default(),
             col_canvas: None,
             col_canvas_image: None,
+            #[cfg(windows)]
+            anim_preview: anim_preview::AnimPreview::new(wake.clone()),
             wake,
             fp_last_pointer: None,
             fp_controls_at: 0.0,
@@ -531,6 +537,12 @@ impl Shell {
         #[cfg(target_os = "linux")]
         self.poll_mpris();
         lyrics::apply_style(&self.settings);
+        // la vista previa de las animaciones de la ventanita, solo viva mientras se ve en Ajustes
+        #[cfg(windows)]
+        {
+            let current = &self.current;
+            self.anim_preview.pump(gpu, renderer, || current.as_ref().map(|s| (s.title.clone(), s.artist_names(), s.thumbnail.clone())));
+        }
         self.sync_song_colors();
         #[cfg(windows)]
         self.poll_media_keys();

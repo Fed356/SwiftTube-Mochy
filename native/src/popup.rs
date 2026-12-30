@@ -774,6 +774,52 @@ unsafe fn render(dc: *mut c_void, state: &State) {
     }
 }
 
+// SwiftTube: la ventanita en miniatura para la vista previa de las animaciones en Ajustes. Se arma igual que la de
+// verdad (mismo fondo, mismas letras) pero a otra escala y con la canción que se pida
+pub(crate) struct Shot {
+    pub(crate) pixels: Vec<u32>,
+    pub(crate) width: i32,
+    pub(crate) height: i32,
+}
+
+pub(crate) fn preview_shot(title: &str, artist: &str, cover: Option<&[u8]>, scale: f32) -> Option<Shot> {
+    let l = layout(scale, false);
+    let art: Option<Vec<u8>> = cover.and_then(|bytes| image::load_from_memory(bytes).ok()).map(|img| {
+        img.resize_to_fill(l.width.max(1) as u32, (HERO * scale).round().max(1.0) as u32, image::imageops::FilterType::Lanczos3).to_rgb8().into_raw()
+    });
+    let mut canvas = compose(&l, art.as_deref(), scale);
+    if let Some(rgba) = crate::notify::load_icon(include_bytes!("aviso-nota.png"), ((l.icon.right - l.icon.left) as u32).max(1)) {
+        paste(&mut canvas, l.width, l.icon, &rgba);
+    }
+    // la barra a medias, fina y azul como la de windows
+    draw_bar(&mut canvas, l.width, l.bar, 0.38, None, wave_color(art.as_deref()), scale);
+
+    unsafe {
+        let mut surface = Surface::new(l.width, l.height)?;
+        SetDIBitsToDevice(surface.dc, 0, 0, l.width as u32, l.height as u32, 0, 0, 0, l.height as u32, canvas.as_ptr().cast(), &bitmap_info(l.width, l.height), 0);
+        SetBkMode(surface.dc, 1);
+        let face = wide("Segoe UI");
+        let font = |size: f32, weight: i32| CreateFontW(-(size * scale).round().max(1.0) as i32, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
+        let [normal, big, small] = [font(14.0, 400), font(16.0, 600), font(12.0, 400)];
+        text(surface.dc, small, WHITE, &wide("SwiftTube"), l.app, 0);
+        text(surface.dc, big, SOFT, &wide("\u{00D7}"), l.close, 1);
+        text(surface.dc, big, WHITE, &wide(title), l.title, 0);
+        text(surface.dc, normal, SOFT, &wide(artist), l.artist, 0);
+        text(surface.dc, small, SOFT, &wide("01:24"), l.position, 0);
+        text(surface.dc, small, SOFT, &wide("03:36"), l.total, 2);
+        for (label, rect) in ["Anterior", "Pausa", "Siguiente"].into_iter().zip(l.buttons) {
+            text(surface.dc, normal, WHITE, &wide(label), rect, 1);
+        }
+        GdiFlush();
+        for f in [normal, big, small] {
+            DeleteObject(f);
+        }
+        let radius = if ROUNDED.load(Ordering::SeqCst) { RADIUS * scale } else { 0.0 };
+        round_corners(surface.pixels(), l.width, radius);
+        Some(Shot { pixels: surface.pixels().to_vec(), width: l.width, height: l.height })
+    }
+}
+
 unsafe fn hovered(hwnd: *mut c_void) -> bool {
     let mut point = Point { x: 0, y: 0 };
     let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };

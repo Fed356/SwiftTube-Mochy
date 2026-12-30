@@ -17,6 +17,8 @@ use crate::backend::format_bytes;
 use crate::gfx::{BlurQuality, Color, Rect, Scene, TextSystem};
 use crate::theme::{bold, font, TEXT, TEXT_SECONDARY};
 use crate::ui::{col, div, icon, id, id_at, paint, row, text, El, Id, Painter, Ui};
+#[cfg(windows)]
+use crate::ui::image;
 use crate::widgets::{bounce, hover, slider, text_field, toggle_switch, TextFieldOpts};
 use mochy_core::library::AppSettings;
 use serde_json::json;
@@ -1133,14 +1135,51 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
         *dirty = true;
     }
     let style = notifications_animation_style(&shell.settings).to_string();
-    let mut styles = row().gap(6.0).px(14.0).py(8.0);
+    // en Windows cada animación lleva su vista previa: quieta, y en movimiento al pasar el cursor por encima
+    let mut hover_index: Option<usize> = None;
+    let mut styles = row().gap(10.0).px(14.0).py(10.0);
     for (i, (key, label)) in [("libro", "Libro"), ("deslizar", "Deslizar abajo"), ("espiral", "Espiral"), ("temblor", "Temblor y polvo"), ("pescar", "Pescador")].into_iter().enumerate() {
         let me = id_at("nt-style", i);
-        if ui.clicked(me) {
+        let picture_id = id_at("nt-preview", i);
+        if ui.clicked(me) || (cfg!(windows) && ui.clicked(picture_id)) {
             set_pref(&mut shell.settings, &["notifications", "animationStyle"], json!(key));
             *dirty = true;
         }
-        styles = styles.child(action_pill(ui, me, label, false, style == key));
+        let pill = action_pill(ui, me, label, false, style == key);
+        #[cfg(windows)]
+        {
+            if animated && ui.hovered(picture_id) {
+                hover_index = Some(i);
+            }
+            let picture = match (shell.anim_preview.image(i), shell.anim_preview.size()) {
+                (Some(img), Some((w, h))) => image(img).id(picture_id).w(w).h(h),
+                // mientras se prepara la ventanita
+                _ => div().id(picture_id).w(322.0).h(320.0).radius(14.0).bg(Color::WHITE.with_alpha(0.05)).center().child(text("Preparando vista previa…", font(12.0, TEXT_SECONDARY))),
+            };
+            let selected = style == key;
+            styles = styles.child(
+                col()
+                    .gap(4.0)
+                    .pad(6.0, 6.0, 6.0, 6.0)
+                    .radius(18.0)
+                    .bg(Color::WHITE.with_alpha(if selected { 0.10 } else { 0.0 }))
+                    .child(picture)
+                    .child(row().w_full().center().child(pill)),
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (picture_id, &mut hover_index);
+            styles = styles.child(pill);
+        }
+    }
+    #[cfg(windows)]
+    if animated {
+        shell.anim_preview.show(hover_index);
+        if hover_index.is_some() {
+            // mientras hay cursor encima la animación necesita un cuadro nuevo cada vez
+            ui.keep_moving();
+        }
     }
 
     if f_on {
