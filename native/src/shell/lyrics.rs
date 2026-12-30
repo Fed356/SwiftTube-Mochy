@@ -1,5 +1,6 @@
 // the phone's lyrics (LyricsGlowLine, LyricsScreen, LyricsStagger) for the right pane and the full player, with anchored scaling, a springy rise and swell per letter, a trailing agsl bloom, linger on exit and click to seek
 
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use super::lyrics_anim::{
     backing_presence, settled_swell, split_line, sweep_head, InterludeState, KaraokeFrame, LineMotion, LineParts, ACTIVE_SCALE,
     BACKING_SCALE, BLOOM_LAG_CHARS, BLOOM_RADIUS_PX, BLOOM_SPAN_CHARS, BLOOM_STRENGTH, BLUR_SECS, DEFAULT_SCALE, DROP_EM,
@@ -187,10 +188,12 @@ pub(crate) fn view<'a>(ui: &mut Ui, state: &'a LyricsState, sung: Option<usize>,
     let (parts, mirrored) = split_lines(ui, look, found, &lines);
     let lags: Vec<f32> = ui.memory::<Follow>(follow_id(look)).lags.iter().map(|l| l.0).collect();
     let lag = |i: usize| lags.get(i).copied().unwrap_or(0.0);
-    let size = look.size;
-    let words = || bold(size, Color::WHITE).line_height(1.24);
+    let face = face();
+    // la letra de minecraft es muy ancha, por eso va más pequeña
+    let size = if face == 1 { look.size * 0.72 } else { look.size };
+    let words = || faced(bold(size, ink()).line_height(1.24));
     let r_size = (size * 0.44).clamp(12.0, 22.0);
-    let roman_style = || font(r_size, Color::WHITE).line_height(1.28).tracking(-0.01);
+    let roman_style = || faced(font(r_size, ink()).line_height(1.28).tracking(-0.01));
     // japanese and chinese readings sit under their own words, so they never also come as a line underneath
     let roman_text = |line: &'a LyricLine| -> Option<&'a str> {
         if !look.romanize || !line.ruby.is_empty() {
@@ -219,7 +222,7 @@ pub(crate) fn view<'a>(ui: &mut Ui, state: &'a LyricsState, sung: Option<usize>,
         }
         let base = text(shown, words().align(side));
         match roman_text(line) {
-            Some(r) => col().w_full().child(base).child(text(r, font(r_size, Color::WHITE.with_alpha(0.56)).line_height(1.28).tracking(-0.01).align(side)).margin(5.0, 0.0, 0.0, 0.0)),
+            Some(r) => col().w_full().child(base).child(text(r, faced(font(r_size, ink().with_alpha(0.56)).line_height(1.28).tracking(-0.01).align(side))).margin(5.0, 0.0, 0.0, 0.0)),
             None => base,
         }
     };
@@ -332,7 +335,7 @@ pub(crate) fn view<'a>(ui: &mut Ui, state: &'a LyricsState, sung: Option<usize>,
             if mem.busy {
                 ui.keep_moving();
             }
-            let body = sung_words(Cow::Owned(bl.text.clone()), b_side, bold(b_size, Color::WHITE).line_height(1.2), frame, scale, None, false, false, None);
+            let body = sung_words(Cow::Owned(bl.text.clone()), b_side, faced(bold(b_size, ink()).line_height(1.2)), frame, scale, None, false, false, None);
             let wrap = div().w_full().margin(4.0 * backing_pres, 0.0, 0.0, 0.0).opacity(backing_pres).pivot(pivot_of(b_side), 0.0).child(body);
             // clipped only while it opens or folds, so a swelling word is never cut once it's fully there
             if backing_pres < 0.999 {
@@ -354,7 +357,7 @@ pub(crate) fn view<'a>(ui: &mut Ui, state: &'a LyricsState, sung: Option<usize>,
                 }
                 sung_words(Cow::Borrowed(r), side, roman_style(), frame, scale, None, false, false, None).margin(5.0, 0.0, 0.0, 0.0).opacity(0.72 + 0.2 * wave_amp)
             } else {
-                text(r, font(r_size, Color::WHITE.with_alpha(0.6)).line_height(1.28).tracking(-0.01).align(side)).margin(5.0, 0.0, 0.0, 0.0)
+                text(r, faced(font(r_size, ink().with_alpha(0.6)).line_height(1.28).tracking(-0.01).align(side))).margin(5.0, 0.0, 0.0, 0.0)
             }
         });
         // every line fills the column, so a long line wraps at its edge and a side alignment has room to work
@@ -641,7 +644,7 @@ fn draw_readings(p: &mut Painter<'_>, text: &str, rect: Rect, style: &crate::gfx
     }
     for (token, lo, hi, base) in spots {
         let l = lit(token.start, token.end);
-        let reading = font(rd.size, Color::WHITE.with_alpha(0.42 + 0.54 * l)).line_height(1.1).tracking(0.0);
+        let reading = font(rd.size, ink().with_alpha(0.42 + 0.54 * l)).line_height(1.1).tracking(0.0);
         let w = p.text.layout(&token.text, &reading, dpi).width;
         let x = (rect.x + (lo + hi) * 0.5 - w * 0.5).clamp(rect.x, (rect.right() - w).max(rect.x));
         let y = rect.y + base - rd.shift() + style.size * 0.1;
@@ -747,11 +750,11 @@ fn sweep_edge(text: &str, frame: &KaraokeFrame, laid: &crate::gfx::Laid) -> Opti
 }
 
 fn glyph_look(text: &str, frame: &KaraokeFrame, size: f32, g: &GlyphAt) -> GlyphLook {
-    let dim = Color::WHITE.with_alpha(UNSUNG_ALPHA);
+    let dim = ink().with_alpha(UNSUNG_ALPHA);
     if !frame.timed {
         // line synced lyrics, the whole line rises smoothly on a soft critically damped spring
         let dy = DROP_EM * size * (1.0 - frame.whole_rise) * frame.wave_amplitude;
-        return GlyphLook { dy, ..GlyphLook::plain(Color::WHITE) };
+        return GlyphLook { dy, ..GlyphLook::plain(ink()) };
     }
     let Some((wi, c_idx)) = frame.locate(text, g.start) else {
         return GlyphLook::plain(dim);
@@ -771,7 +774,7 @@ fn glyph_look(text: &str, frame: &KaraokeFrame, size: f32, g: &GlyphAt) -> Glyph
     // spread letters gently about the word's centre using uniform char pitch so wide glyphs like 'm' never crowd their neighbour
     let dx = (c + 0.5 - letters * 0.5) * (size * 0.30) * HELD_ZOOM * mean_swell;
     let dy = DROP_EM * size * frame.wave_amplitude * (1.0 - rise) - HELD_LIFT_EM * size * swell;
-    let base = GlyphLook { color: Color::WHITE, sweep: None, dx, dy, scale };
+    let base = GlyphLook { color: ink(), sweep: None, dx, dy, scale };
     if !any_lit {
         return GlyphLook { color: dim, ..base };
     }
@@ -829,7 +832,7 @@ fn dots<'a>(ui: &mut Ui, look: &LyricsLook, me: Id, from: f64, to: f64, now: f64
                 let cy = rect.y + rect.h * 0.5 + frame.bob_y[k] * bob_amp - hop;
                 if frame.glows[k] > 0.02 {
                     let gs = s * 1.5;
-                    p.scene.soft(Rect::new(cx - gs * 0.5, cy - gs * 0.5, gs, gs), gs * 0.5, s * 0.5, Color::WHITE.with_alpha(0.22 * frame.glows[k]));
+                    p.scene.soft(Rect::new(cx - gs * 0.5, cy - gs * 0.5, gs, gs), gs * 0.5, s * 0.5, ink().with_alpha(0.22 * frame.glows[k]));
                 }
                 p.scene.image(face, Rect::new(cx - s * 0.5, cy - s * 0.5, s, s), s * 0.5, frame.alphas[k].max(0.35));
             }
@@ -848,10 +851,10 @@ fn dots<'a>(ui: &mut Ui, look: &LyricsLook, me: Id, from: f64, to: f64, now: f64
                     Rect::new(cx - gs * 0.5, cy - gs * 0.5, gs, gs),
                     gs * 0.5,
                     s * 0.7,
-                    Color::WHITE.with_alpha(0.32 * frame.glows[k]),
+                    ink().with_alpha(0.32 * frame.glows[k]),
                 );
             }
-            p.scene.fill(Rect::new(cx - s * 0.5, cy - s * 0.5, s, s), s * 0.5, Color::WHITE.with_alpha(frame.alphas[k]));
+            p.scene.fill(Rect::new(cx - s * 0.5, cy - s * 0.5, s, s), s * 0.5, ink().with_alpha(frame.alphas[k]));
         }
     });
     Some(div().h(look.size * 1.25 * frame.height_frac).w(dot * 6.0).child(painted.w_full().h_full()))
@@ -896,4 +899,34 @@ fn foreign_script(text: &str) -> bool {
         }
     }
     other > 0 && other * 2 >= latin
+}
+
+// el estilo elegido en Ajustes → Lyrics
+static FACE: AtomicU8 = AtomicU8::new(0);
+static NEON: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn apply_style(settings: &mochy_core::library::AppSettings) {
+    use super::settings_prefs::{pref_bool, pref_f32};
+    let fonts = pref_bool(settings, &["lyricsStyle", "fonts"], false);
+    let face = if fonts { pref_f32(settings, &["lyricsStyle", "face"], 1.0) as u8 } else { 0 };
+    FACE.store(face, Ordering::Relaxed);
+    NEON.store(pref_bool(settings, &["lyricsStyle", "neon"], false), Ordering::Relaxed);
+}
+
+fn face() -> u8 {
+    FACE.load(Ordering::Relaxed)
+}
+
+fn faced(mut style: crate::gfx::TextStyle) -> crate::gfx::TextStyle {
+    style.face = face();
+    style
+}
+
+// blanco, o cian neón si está encendido
+fn ink() -> Color {
+    if NEON.load(Ordering::Relaxed) {
+        Color::hex(0x39f6ff)
+    } else {
+        Color::WHITE
+    }
 }

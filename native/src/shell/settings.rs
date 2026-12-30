@@ -350,6 +350,7 @@ fn build_right_pane<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool, reset_
         Category::Advanced => render_advanced(shell, ui, dirty, reset_defaults),
         Category::Experimental => render_experimental(shell, ui),
         Category::Notifications => render_notifications(shell, ui, dirty),
+        Category::Lyrics => render_lyrics_style(shell, ui, dirty),
     };
     // while a phone is steered, these same settings win on it too, so a line up top says so
     let body = match shell.steering_remote_name().filter(|_| shell.steer.is_some()) {
@@ -1140,6 +1141,60 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
             .child(row_divider())
             .child(r_round),
     )
+}
+
+// estilo de las letras
+
+fn render_lyrics_style<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
+    use crate::shell::settings_prefs::set_pref;
+    let neon = pref_bool(&shell.settings, &["lyricsStyle", "neon"], false);
+    let fonts = pref_bool(&shell.settings, &["lyricsStyle", "fonts"], false);
+    let face = pref_f32(&shell.settings, &["lyricsStyle", "face"], 1.0) as u8;
+
+    let (r_neon, flip_neon) = toggle_row(ui, id("ly-neon"), None, "Letras en tono neón", neon);
+    if flip_neon {
+        set_pref(&mut shell.settings, &["lyricsStyle", "neon"], serde_json::json!(!neon));
+        *dirty = true;
+    }
+    let (r_fonts, flip_fonts) = toggle_row(ui, id("ly-fonts"), None, "Activar tipografías", fonts);
+    if flip_fonts {
+        set_pref(&mut shell.settings, &["lyricsStyle", "fonts"], serde_json::json!(!fonts));
+        *dirty = true;
+    }
+    let mut group = card_group().child(r_neon).child(row_divider()).child(r_fonts);
+
+    // cada fila se dibuja con su propia letra como muestra
+    let names = ["Minecraft", "Handwritten", "Sans-serif", "Bebas Neue", "Dibujo"];
+    for (i, name) in names.iter().enumerate() {
+        let n = i as u8 + 1;
+        let me = id_at("ly-face", i);
+        if ui.clicked(me) {
+            // elegir una tipografía también enciende el interruptor
+            set_pref(&mut shell.settings, &["lyricsStyle", "face"], serde_json::json!(n));
+            set_pref(&mut shell.settings, &["lyricsStyle", "fonts"], serde_json::json!(true));
+            *dirty = true;
+        }
+        let chosen = fonts && face == n;
+        let h = hover(ui, me);
+        let mut sample = bold(if n == 1 { 15.0 } else { 22.0 }, TEXT);
+        sample.face = n;
+        group = group.child(row_divider()).child(
+            row()
+                .id(me)
+                .w_full()
+                .min_h(52.0)
+                .px(14.0)
+                .py(10.0)
+                .gap(13.0)
+                .radius(20.0)
+                .bg(Color::WHITE.with_alpha(if chosen { 0.12 } else { 0.05 * h }))
+                .child(text("Aa", sample.clone()))
+                .child(col().grow(1.0).min_w(0.0).child(text(*name, sample)))
+                .child_if(chosen, || text("✓", bold(16.0, TEXT))),
+        );
+    }
+    crate::shell::lyrics::apply_style(&shell.settings);
+    col().w_full().child(page_title("Lyrics")).child(group)
 }
 
 // customisation

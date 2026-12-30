@@ -22,6 +22,7 @@ pub(crate) enum Category {
     Experimental,
     // SwiftTube: va al final para no mover el número de las demás secciones
     Notifications,
+    Lyrics,
 }
 
 impl Category {
@@ -32,6 +33,7 @@ impl Category {
         Category::NowPlaying,
         Category::Behavior,
         Category::Notifications,
+        Category::Lyrics,
         Category::Appearance,
         Category::Integrations,
         Category::Storage,
@@ -56,6 +58,7 @@ impl Category {
             Self::Advanced => "Avanzado",
             Self::Experimental => "Experimental",
             Self::Notifications => "Notificaciones",
+            Self::Lyrics => "Lyrics",
         }
     }
 
@@ -75,6 +78,7 @@ impl Category {
             Self::Advanced => "settings",
             Self::Experimental => "flask",
             Self::Notifications => "radio",
+            Self::Lyrics => "radio",
         }
     }
 

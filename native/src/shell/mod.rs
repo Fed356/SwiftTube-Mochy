@@ -530,6 +530,7 @@ impl Shell {
         pet::apply(pet::Mode::from_key(settings_prefs::pref_str(&self.settings, &["behavior", "pet"], "off")), skin);
         #[cfg(target_os = "linux")]
         self.poll_mpris();
+        lyrics::apply_style(&self.settings);
         #[cfg(windows)]
         self.poll_media_keys();
         #[cfg(target_os = "linux")]
@@ -919,6 +920,7 @@ impl Shell {
     pub fn background(&mut self, time: f32) {
         #[cfg(target_os = "linux")]
         self.poll_mpris();
+        lyrics::apply_style(&self.settings);
         #[cfg(windows)]
         self.poll_media_keys();
         #[cfg(target_os = "linux")]

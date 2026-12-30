@@ -48,13 +48,15 @@ pub struct TextStyle {
     pub align: Align,
     // letter spacing in em, like css letter-spacing
     pub tracking: f32,
+    // 0 es inter, del 1 al 5 son las tipografías de las letras
+    pub face: u8,
     // past this many lines the text ends in an ellipsis, and one line never wraps, like css text-overflow
     pub max_lines: Option<usize>,
 }
 
 impl TextStyle {
     pub fn new(size: f32, weight: Weight, color: Color) -> Self {
-        Self { size, weight, color, line_height: 1.25, max_width: None, align: Align::Left, tracking: TRACKING, max_lines: None }
+        Self { size, weight, color, line_height: 1.25, max_width: None, align: Align::Left, tracking: TRACKING, face: 0, max_lines: None }
     }
 
     pub fn wrap(mut self, width: f32) -> Self {
@@ -183,6 +185,9 @@ impl TextSystem {
     pub fn new_fast(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         let mut db = fontdb::Database::new();
         load_embedded_inter(&mut db);
+        for bytes in LYRIC_FONTS {
+            db.load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
+        }
         let fonts = FontSystem::new_with_locale_and_db("en-US".into(), db);
         let (tx, rx) = mpsc::channel();
         let _ = std::thread::Builder::new().name("mochy-fonts".into()).spawn(move || {
@@ -446,7 +451,7 @@ impl TextSystem {
             Weight::SemiBold => cosmic_text::Weight::SEMIBOLD,
             Weight::Bold => cosmic_text::Weight::BOLD,
         };
-        let attrs = Attrs::new().family(Family::Name(INTER_FAMILY)).weight(weight).letter_spacing(style.tracking);
+        let attrs = face_attrs(style.face, weight).letter_spacing(style.tracking);
         let align = match style.align {
             Align::Left => None,
             Align::Center => Some(cosmic_text::Align::Center),
@@ -475,7 +480,7 @@ impl TextSystem {
             Weight::SemiBold => cosmic_text::Weight::SEMIBOLD,
             Weight::Bold => cosmic_text::Weight::BOLD,
         };
-        let attrs = Attrs::new().family(Family::Name(INTER_FAMILY)).weight(weight).letter_spacing(style.tracking);
+        let attrs = face_attrs(style.face, weight).letter_spacing(style.tracking);
         let align = match style.align {
             Align::Left => None,
             Align::Center => Some(cosmic_text::Align::Center),
@@ -603,9 +608,30 @@ fn layout_key(text: &str, style: &TextStyle, scale: f32) -> u64 {
     mix(&mut h, style.size.to_bits() as u64 | ((style.line_height.to_bits() as u64) << 32));
     mix(&mut h, style.tracking.to_bits() as u64 | ((scale.to_bits() as u64) << 32));
     mix(&mut h, style.max_width.map_or(u64::MAX, |w| w.to_bits() as u64));
-    let flags = (style.weight as u64) | ((style.align as u64) << 2) | (style.max_lines.map_or(0, |n| n as u64 + 1) << 8);
+    let flags = (style.weight as u64) | ((style.align as u64) << 2) | (style.max_lines.map_or(0, |n| n as u64 + 1) << 8) | ((style.face as u64) << 48);
     mix(&mut h, flags);
     h ^ (h >> 32)
+}
+
+static LYRIC_FONTS: [&[u8]; 5] = [
+    include_bytes!("../../assets/fonts/PressStart2P-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Kalam-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Poppins-SemiBold.ttf"),
+    include_bytes!("../../assets/fonts/BebasNeue-Regular.ttf"),
+    include_bytes!("../../assets/fonts/CabinSketch-Regular.ttf"),
+];
+
+// cada tipografía se pide con el peso exacto de su archivo
+fn face_attrs(face: u8, weight: cosmic_text::Weight) -> Attrs<'static> {
+    let (family, weight) = match face {
+        1 => ("Press Start 2P", cosmic_text::Weight(400)),
+        2 => ("Kalam", cosmic_text::Weight(400)),
+        3 => ("Poppins", cosmic_text::Weight(600)),
+        4 => ("Bebas Neue", cosmic_text::Weight(400)),
+        5 => ("Cabin Sketch", cosmic_text::Weight(400)),
+        _ => (INTER_FAMILY, weight),
+    };
+    Attrs::new().family(Family::Name(family)).weight(weight)
 }
 
 // embeds inter straight from the binary with no heap copy and makes it the default sans family on every platform
@@ -626,6 +652,9 @@ fn load_full_fonts() -> FontSystem {
     // the iphone keeps pingfang, hiragino and the emoji font here, and apps may read them
     #[cfg(target_os = "ios")]
     fonts.db_mut().load_fonts_dir("/System/Library/Fonts");
+    for bytes in LYRIC_FONTS {
+        fonts.db_mut().load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
+    }
     fonts.db_mut().set_sans_serif_family(INTER_FAMILY);
     fonts
 }
@@ -648,6 +677,9 @@ mod tests {
     fn bundled_inter_resolves_for_both_weights() {
         let mut db = fontdb::Database::new();
         load_embedded_inter(&mut db);
+        for bytes in LYRIC_FONTS {
+            db.load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
+        }
         for w in [fontdb::Weight::SEMIBOLD, fontdb::Weight::BOLD] {
             let query = fontdb::Query { families: &[fontdb::Family::Name(INTER_FAMILY)], weight: w, ..Default::default() };
             let id = db.query(&query).expect("bundled inter should match its family and weight");
