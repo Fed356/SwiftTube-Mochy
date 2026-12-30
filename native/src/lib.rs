@@ -3,14 +3,20 @@
 mod audio;
 mod backend;
 mod canvas;
+mod frames;
 mod gfx;
 mod i18n;
 #[cfg(target_os = "linux")]
 mod gnome_panel;
 mod images;
+#[cfg(windows)]
+mod media_keys;
 #[cfg(target_os = "linux")]
 mod mpris;
+mod notify;
 mod pages;
+#[cfg(windows)]
+mod popup;
 mod shell;
 mod system;
 mod theme;
@@ -19,6 +25,7 @@ mod transport;
 mod tray;
 mod ui;
 mod video;
+mod wave;
 mod widgets;
 mod ytdlp;
 
@@ -160,6 +167,8 @@ fn run_window(event_loop: Result<EventLoop<()>, winit::error::EventLoopError>, g
         diag::log(&format!("La ventana se cerró inesperadamente ({e})."));
         eprintln!("La ventana se cerró inesperadamente ({e}).");
     }
+    // SwiftTube: al cerrar la app, su notificación se quita del panel
+    notify::clear();
 }
 
 struct App {
@@ -417,7 +426,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Touch(touch) => r.touch(touch, scale),
             WindowEvent::ModifiersChanged(m) => r.modifiers = m.state(),
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+            // al volver a la ventana windows repite como pulsadas las teclas que cree apretadas: esas no las pulsaste tú
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if event.state == ElementState::Pressed => {
                 // f11 on desktop and ctrl+cmd+f on mac toggle real os fullscreen even while typing in a field
                 if !event.repeat && !system::MOBILE {
                     let toggle_fs = match &event.logical_key {
@@ -680,6 +690,12 @@ impl Running {
         let text = gfx::TextSystem::new_fast(wake.clone());
         let mut renderer = gfx::Renderer::new(&gpu, &text);
         let shell = shell::Shell::new(&gpu, &mut renderer, wake)?;
+        #[cfg(windows)]
+        let shell = {
+            let mut shell = shell;
+            shell.start_media_keys();
+            shell
+        };
         #[cfg(target_os = "linux")]
         let shell = {
             let mut shell = shell;

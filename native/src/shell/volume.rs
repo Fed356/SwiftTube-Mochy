@@ -19,6 +19,8 @@ const SEND_EVERY: f32 = 0.12;
 const HOLD_WANTED: f32 = 1.5;
 // the device output page's flat bar
 const BAR_HEIGHT: f32 = 22.0;
+// SwiftTube: el aire en las puntas del volumen del mini reproductor, para llegar sin esfuerzo al 0 y al 100
+const MINI_EDGE: f32 = 2.0;
 
 #[derive(Default)]
 pub(crate) struct VolumeUi {
@@ -38,6 +40,8 @@ pub(crate) struct VolumeUi {
     wanted_until: f32,
     // the device output page's bar moved in this drag, kept apart from the pill so neither settles the other's drag
     bar_unsaved: bool,
+    // lo mismo para el del mini reproductor
+    mini_unsaved: bool,
 }
 
 impl Shell {
@@ -187,6 +191,64 @@ pub(super) fn bar<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
                 .child(div().absolute(Some(0.0), None, Some(0.0), Some(0.0)).w_pct(level).bg(Color::WHITE.with_alpha(0.85))),
         )
         .child(text(format!("{}%", (level * 100.0).round() as i32), bold(12.5, Color::WHITE.with_alpha(0.7))).w(38.0))
+}
+
+// SwiftTube: el volumen dentro de la barra del mini reproductor, acostado o de pie. Se toca o se arrastra
+pub(super) fn mini<'a>(shell: &mut Shell, ui: &mut Ui, vertical: bool, compact: bool) -> El<'a> {
+    let me = id("pill-volume");
+    let now = ui.time();
+    if ui.dragging(me) {
+        let spot = ui.rect(me).zip(ui.input.pointer).map(|(r, (x, y))| {
+            // de pie, el 100% está arriba
+            let (along, length) = if vertical { (r.y + r.h - y, r.h) } else { (x - r.x, r.w) };
+            ((along - MINI_EDGE) / (length - 2.0 * MINI_EDGE).max(1.0)).clamp(0.0, 1.0)
+        });
+        if let Some(level) = spot.filter(|l| (l - shell.shown_volume()).abs() > 0.001) {
+            shell.move_volume(level, now);
+            shell.volume.mini_unsaved = true;
+        }
+    } else if shell.volume.mini_unsaved {
+        shell.volume.mini_unsaved = false;
+        shell.settle_volume(now);
+    } else if now > shell.volume.wanted_until {
+        shell.volume.wanted = None;
+    }
+    let level = shell.shown_volume();
+    let lit = hover(ui, me);
+    let speaker = if level <= 0.001 { "mute" } else { "volume" };
+    let back = Color::WHITE.with_alpha(0.14 + 0.08 * lit);
+    let filled = Color::WHITE.with_alpha(0.88);
+
+    let slider = if vertical {
+        let height = if compact { 28.0 } else { 34.0 };
+        let inner = height - 2.0 * MINI_EDGE;
+        div().id(me).size(20.0, height).no_shrink().child(
+            div()
+                .absolute(Some(MINI_EDGE), None, Some(MINI_EDGE), Some(5.0))
+                .w(10.0)
+                .radius(5.0)
+                .clip()
+                .bg(back)
+                .child(div().absolute(None, Some(0.0), Some(0.0), Some(0.0)).h(inner * level).bg(filled)),
+        )
+    } else {
+        let width = if compact { 48.0 } else { 72.0 };
+        div().id(me).size(width, 24.0).no_shrink().child(
+            div()
+                .absolute(Some(8.0), Some(MINI_EDGE), None, Some(MINI_EDGE))
+                .h(8.0)
+                .radius(4.0)
+                .clip()
+                .bg(back)
+                .child(div().absolute(Some(0.0), None, Some(0.0), Some(0.0)).w_pct(level).bg(filled)),
+        )
+    };
+    row()
+        .gap(5.0)
+        .no_shrink()
+        .align_center()
+        .child(icon(speaker, 13.0, Color::WHITE.with_alpha(0.72 + 0.28 * lit)))
+        .child(slider)
 }
 
 // true while the pill is open, so the corner buttons stay up around it

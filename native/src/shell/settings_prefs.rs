@@ -20,15 +20,20 @@ pub(crate) enum Category {
     Local,
     Advanced,
     Experimental,
+    // SwiftTube: va al final para no mover el número de las demás secciones
+    Notifications,
+    Lyrics,
 }
 
 impl Category {
     // SwiftTube: sin Módulos, Perfiles ni Experimental
-    pub(crate) const ALL: [Category; 10] = [
+    pub(crate) const ALL: [Category; 12] = [
         Category::AudioLab,
         Category::Playback,
         Category::NowPlaying,
         Category::Behavior,
+        Category::Notifications,
+        Category::Lyrics,
         Category::Appearance,
         Category::Integrations,
         Category::Storage,
@@ -52,6 +57,8 @@ impl Category {
             Self::Local => "Música local",
             Self::Advanced => "Avanzado",
             Self::Experimental => "Experimental",
+            Self::Notifications => "Notificaciones",
+            Self::Lyrics => "Lyrics",
         }
     }
 
@@ -70,6 +77,8 @@ impl Category {
             Self::Local => "music",
             Self::Advanced => "settings",
             Self::Experimental => "flask",
+            Self::Notifications => "radio",
+            Self::Lyrics => "radio",
         }
     }
 
@@ -88,6 +97,7 @@ impl Category {
             "local" => Some(Self::Local),
             "advanced" => Some(Self::Advanced),
             "experimental" | "exp" | "labs" => Some(Self::Experimental),
+            "notifications" | "notificaciones" => Some(Self::Notifications),
             _ => None,
         }
     }
@@ -103,6 +113,7 @@ pub(crate) struct SearchEntry {
 pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Ecualizador", keywords: "eq bands presets preamp", cat: Category::AudioLab, sub: Some("eq") },
     SearchEntry { title: "Calidad de audio", keywords: "bitrate auto high low stream", cat: Category::AudioLab, sub: Some("quality") },
+    SearchEntry { title: "Control de volumen en vertical", keywords: "volumen vertical horizontal mini reproductor barra volume", cat: Category::Playback, sub: None },
     SearchEntry { title: "Igualar volumen entre canciones", keywords: "normalize loudness volume", cat: Category::Playback, sub: None },
     SearchEntry { title: "Pausar al silenciar", keywords: "mute pause", cat: Category::Playback, sub: None },
     SearchEntry { title: "Recordar el último estado", keywords: "remember queue restart", cat: Category::Playback, sub: None },
@@ -122,11 +133,17 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Brillo en alta calidad", keywords: "glow bloom lyrics", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Ahorro de datos", keywords: "bandwidth low", cat: Category::Behavior, sub: None },
     SearchEntry { title: "Ahorro en segundo plano", keywords: "background ram memory battery sleep light low power", cat: Category::Behavior, sub: None },
+    SearchEntry { title: "Mascota", keywords: "mascota pet gif personaje escritorio flotante bloquear", cat: Category::Behavior, sub: None },
     SearchEntry { title: "Ocultar canciones explícitas", keywords: "explicit filter home", cat: Category::Behavior, sub: None },
     #[cfg(target_os = "linux")]
     SearchEntry { title: "Seguir sonando en la bandeja al cerrar", keywords: "tray close background minimize indicator", cat: Category::Behavior, sub: None },
     #[cfg(target_os = "linux")]
     SearchEntry { title: "Show playback buttons in top bar", keywords: "tray panel gnome top bar pill buttons controls", cat: Category::Behavior, sub: None },
+    SearchEntry { title: "Notificaciones de la canción", keywords: "notificacion aviso panel centro de actividades cancion", cat: Category::Notifications, sub: None },
+    SearchEntry { title: "Ventanita al cambiar de canción", keywords: "popup aviso minimizada notificacion", cat: Category::Notifications, sub: None },
+    SearchEntry { title: "Efecto de ola", keywords: "ola onda wave barra progreso mini reproductor ventanita", cat: Category::Notifications, sub: None },
+    SearchEntry { title: "Bordes redondeados", keywords: "esquinas redondas ventanita windows 10 rounded", cat: Category::Notifications, sub: None },
+    SearchEntry { title: "Modo simple de notificaciones", keywords: "simple compacto caratula pequeña botones iconos", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Tema", keywords: "theme skin miku hatsune original mochy bailarina dancer chibi", cat: Category::Appearance, sub: None },
     SearchEntry { title: "Avance automático del carrusel de Inicio", keywords: "hero carousel", cat: Category::Appearance, sub: None },
     SearchEntry { title: "Fondo ambiental animado", keywords: "background colors", cat: Category::Appearance, sub: None },
@@ -362,6 +379,36 @@ pub(crate) fn auto_update_check(s: &AppSettings) -> bool {
 // frees gpu and memory while the window sits hidden or unfocused in the background
 pub(crate) fn background_restriction_enabled(s: &AppSettings) -> bool {
     pref_bool(s, &["behavior", "backgroundRestriction"], true)
+}
+
+// SwiftTube: la notificación con la canción que suena, que se actualiza en el panel con cada canción nueva
+pub(crate) fn notifications_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["notifications", "enabled"], true)
+}
+
+// además, una ventanita al cambiar de canción mientras la app no se ve
+pub(crate) fn notifications_popup_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["notifications", "popup"], true)
+}
+
+// modo simple: carátula pequeña junto al texto y botones con icono, en vez de la carátula grande y botones de texto
+pub(crate) fn notifications_simple_mode(s: &AppSettings) -> bool {
+    pref_bool(s, &["notifications", "simple"], false)
+}
+
+// el volumen del mini reproductor de pie en vez de acostado
+pub(crate) fn volume_vertical(s: &AppSettings) -> bool {
+    pref_bool(s, &["playback", "volumeVertical"], false)
+}
+
+// la ventanita con las esquinas redondeadas
+pub(crate) fn rounded_popup_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["notifications", "rounded"], false)
+}
+
+// la barra de tiempo con efecto de ola, en el mini reproductor y en la ventanita
+pub(crate) fn wave_bar_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["notifications", "wave"], true)
 }
 
 pub(crate) fn search_matches(query: &str) -> Vec<&'static SearchEntry> {

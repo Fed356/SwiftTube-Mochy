@@ -358,10 +358,22 @@ impl Shell {
             self.backend.record_listen(done, started, heard);
         }
         self.integrations.song_started(&song, self.clock_at);
+        // SwiftTube: la notificación del panel se actualiza con cada canción nueva; si además no puedes ver la
+        // ventana (minimizada, en la bandeja o tapada), salta como ventanita. Todo se apaga en Ajustes → Notificaciones
+        if super::settings_prefs::notifications_enabled(&self.settings) {
+            let popup = self.hidden && super::settings_prefs::notifications_popup_enabled(&self.settings);
+            let simple = super::settings_prefs::notifications_simple_mode(&self.settings);
+            #[cfg(windows)]
+            crate::popup::set_wave(super::settings_prefs::wave_bar_enabled(&self.settings));
+            #[cfg(windows)]
+            crate::popup::set_rounded(super::settings_prefs::rounded_popup_enabled(&self.settings));
+            crate::notify::song_changed(&song.title, &song.artist_names(), &song.thumbnail, popup, simple);
+        }
         self.current = Some(song);
         self.push_player_mirror(true);
     }
 
+    #[track_caller]
     pub fn toggle_play(&mut self) {
         if self.steered().is_some() {
             return self.backend.link_remote_command("toggle", None);
@@ -396,6 +408,7 @@ impl Shell {
     }
 
     // pauses without ever starting playback, for media keys and mpris, here or on the steered phone
+    #[track_caller]
     pub fn pause_playback(&mut self) {
         if let Some(playing) = self.steered().map(|r| r.playing) {
             if playing {
@@ -411,6 +424,7 @@ impl Shell {
     }
 
     // unloads the song but keeps the queue, so play starts it again from the top, and a steered phone only pauses
+    #[track_caller]
     pub fn stop_playback(&mut self) {
         if self.steered().is_some() {
             return self.pause_playback();

@@ -116,11 +116,16 @@ fn gpu_attempts(windows: bool, requested: Option<wgpu::Backends>, env_power: Opt
     if force_software {
         return vec![GpuAttempt { backends: wgpu::Backends::PRIMARY, power: wgpu::PowerPreference::None, fallback: true }];
     }
-    vec![
+    #[allow(unused_mut)]
+    let mut plan = vec![
         GpuAttempt { backends: wgpu::Backends::PRIMARY, power: pref, fallback: false },
         GpuAttempt { backends: wgpu::Backends::PRIMARY, power: alt, fallback: false },
         GpuAttempt { backends: wgpu::Backends::PRIMARY, power: wgpu::PowerPreference::None, fallback: true },
-    ]
+    ];
+    // OpenGL como respaldo en Linux para equipos sin Vulkan
+    #[cfg(target_os = "linux")]
+    plan.push(GpuAttempt { backends: wgpu::Backends::GL, power: wgpu::PowerPreference::None, fallback: false });
+    plan
 }
 
 // builds one isolated backend instance and defaults dx12 to windows builtin fxc so stray dxcompiler dlls on path never break startup
@@ -150,13 +155,20 @@ impl Gpu {
     // opens a window surface and gpu together, falling through backends cleanly when a driver or virtual display adapter refuses
     pub fn open_window<W>(window: W, prefs: &GpuPrefs, log: Arc<dyn Fn(&str) + Send + Sync>) -> Result<(Self, wgpu::Surface<'static>), String>
     where
-        W: Into<wgpu::SurfaceTarget<'static>> + Clone,
+        W: Into<wgpu::SurfaceTarget<'static>> + Clone + wgpu::rwh::HasDisplayHandle + std::fmt::Debug + Send + Sync + 'static,
     {
         let requested = prefs.backends.or_else(|| wgpu::Backends::from_env().filter(|b| !b.is_empty()));
         let attempts = gpu_attempts(cfg!(target_os = "windows"), requested, wgpu::PowerPreference::from_env(), prefs.software);
         let mut last_err = String::from("No compatible graphics adapter found.");
         for attempt in attempts {
-            let instance = instance_for(attempt.backends);
+            // OpenGL necesita conocer la pantalla (X11 o Wayland)
+            let instance = if attempt.backends == wgpu::Backends::GL {
+                let mut desc = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(window.clone()));
+                desc.backends = attempt.backends;
+                wgpu::Instance::new(desc)
+            } else {
+                instance_for(attempt.backends)
+            };
             let surface = match instance.create_surface(window.clone()) {
                 Ok(s) => s,
                 Err(e) => {

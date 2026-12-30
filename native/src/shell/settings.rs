@@ -5,7 +5,8 @@ use super::settings_integrations::{self, IntegrationsUi};
 use super::settings_prefs::{
     animated_covers_enabled, animations_enabled, autoplay_enabled, background_restriction_enabled, blur_enabled, blur_quality, build_eq_settings,
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
-    romanize_enabled, search_matches, set_eq_gains, set_pref, yt_video_enabled, Category, EQ_LABELS, EQ_PRESETS,
+    notifications_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, volume_vertical, wave_bar_enabled,
+    yt_video_enabled, rounded_popup_enabled, Category, EQ_LABELS, EQ_PRESETS,
 };
 use super::transition_picture;
 use super::Shell;
@@ -348,6 +349,8 @@ fn build_right_pane<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool, reset_
         Category::Local => render_local(shell, ui, dirty),
         Category::Advanced => render_advanced(shell, ui, dirty, reset_defaults),
         Category::Experimental => render_experimental(shell, ui),
+        Category::Notifications => render_notifications(shell, ui, dirty),
+        Category::Lyrics => render_lyrics_style(shell, ui, dirty),
     };
     // while a phone is steered, these same settings win on it too, so a line up top says so
     let body = match shell.steering_remote_name().filter(|_| shell.steer.is_some()) {
@@ -412,7 +415,6 @@ pub(super) fn toggle_row<'a>(
     toggle_row_inner(ui, me, icon_name, title, None, on)
 }
 
-#[cfg(target_os = "linux")]
 pub(super) fn toggle_row_note<'a>(
     ui: &mut Ui,
     me: Id,
@@ -791,6 +793,13 @@ fn render_playback<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
     }
     let transition = transition_section(shell, ui, dirty);
 
+    let upright = volume_vertical(&shell.settings);
+    let (r_upright, f_upright) = toggle_row(ui, id("pb-volume-vertical"), Some("volume"), "Control de volumen en vertical", upright);
+    if f_upright {
+        set_pref(&mut shell.settings, &["playback", "volumeVertical"], json!(!upright));
+        *dirty = true;
+    }
+
     if f_norm {
         shell.settings.normalize_volume = !shell.settings.normalize_volume;
         *dirty = true;
@@ -823,7 +832,7 @@ fn render_playback<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
     col()
         .w_full()
         .child(page_title("Reproducción"))
-        .child(card_group().child(r_auto).child(row_divider()).child(r_norm).child(row_divider()).child(r_mute).child(row_divider()).child(r_rem).child(row_divider()).child(r_shuf))
+        .child(card_group().child(r_auto).child(row_divider()).child(r_norm).child(row_divider()).child(r_mute).child(row_divider()).child(r_rem).child(row_divider()).child(r_shuf).child(row_divider()).child(r_upright))
         .child(section_title("Transición"))
         .child(transition)
         .child(section_title("Saltos y recuperación"))
@@ -1021,6 +1030,20 @@ fn render_behavior<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
         *dirty = true;
     }
 
+    // SwiftTube: la mascota, en uno de dos modos (o apagada)
+    let pet = pref_str(&shell.settings, &["behavior", "pet"], "off").to_string();
+    let desk_note = ("El personaje de tu tema en el escritorio; las ventanas lo tapan", TEXT_SECONDARY);
+    let (r_desk, f_desk) = toggle_row_note(ui, id("bh-pet-desk"), Some("home"), "Solo en el escritorio", desk_note, pet == "desktop");
+    let always_note = ("Encima de todo, también en pantalla completa. Clic derecho para bloquearlo. No se pausa nunca, aunque el escritorio no esté enfocado (en \"Solo en el escritorio\" sí se detiene)", TEXT_SECONDARY);
+    let (r_always, f_always) = toggle_row_note(ui, id("bh-pet-always"), Some("sparkles"), "Siempre visible", always_note, pet == "always");
+    for (flipped, mode) in [(f_desk, "desktop"), (f_always, "always")] {
+        if flipped {
+            let next = if pet == mode { "off" } else { mode };
+            set_pref(&mut shell.settings, &["behavior", "pet"], json!(next));
+            *dirty = true;
+        }
+    }
+
     let group = card_group().child(r_data).child(row_divider()).child(r_bg).child(row_divider()).child(r_exp);
     #[cfg(target_os = "linux")]
     let group = tray_rows(shell, ui, dirty, group);
@@ -1029,6 +1052,8 @@ fn render_behavior<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
         .w_full()
         .child(page_title("Comportamiento"))
         .child(group)
+        .child_if(cfg!(windows), || section_title("Mascota"))
+        .child_if(cfg!(windows), || card_group().child(r_desk).child(row_divider()).child(r_always))
 }
 
 // keep playing in the tray, and the gnome top bar buttons when gnome is the desktop
@@ -1060,6 +1085,116 @@ fn tray_rows<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool, group: El<'a>
         *dirty = true;
     }
     group.child(row_divider()).child(r_bar)
+}
+
+// SwiftTube: la notificación con la canción que suena
+fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
+    let on = notifications_enabled(&shell.settings);
+    let popup = notifications_popup_enabled(&shell.settings);
+    let simple = notifications_simple_mode(&shell.settings);
+
+    let (r_on, f_on) = toggle_row(ui, id("nt-on"), Some("music"), "Mostrar la canción en las notificaciones", on);
+    let (r_popup, f_popup) = toggle_row(ui, id("nt-popup"), Some("info"), "Ventanita al cambiar de canción con la app minimizada", popup);
+    let note = ("Carátula pequeña junto al texto y botones con icono", TEXT_SECONDARY);
+    let (r_simple, f_simple) = toggle_row_note(ui, id("nt-simple"), Some("list"), "Modo simple", note, simple);
+
+    let wave = wave_bar_enabled(&shell.settings);
+    let wave_note = ("La barra de tiempo del mini reproductor y de la ventanita se mueve como una ola", TEXT_SECONDARY);
+    let (r_wave, f_wave) = toggle_row_note(ui, id("nt-wave"), Some("radio"), "Efecto de ola", wave_note, wave);
+    if f_wave {
+        set_pref(&mut shell.settings, &["notifications", "wave"], json!(!wave));
+        *dirty = true;
+    }
+
+    let rounded = rounded_popup_enabled(&shell.settings);
+    let rounded_note = ("Usa esta opción si usas Windows 10 o un sistema sin soporte para ventanas redondeadas", TEXT_SECONDARY);
+    let (r_round, f_round) = toggle_row_note(ui, id("nt-rounded"), Some("winMax"), "Bordes redondeados", rounded_note, rounded);
+    if f_round {
+        set_pref(&mut shell.settings, &["notifications", "rounded"], json!(!rounded));
+        *dirty = true;
+    }
+
+    if f_on {
+        set_pref(&mut shell.settings, &["notifications", "enabled"], json!(!on));
+        *dirty = true;
+    }
+    if f_popup {
+        set_pref(&mut shell.settings, &["notifications", "popup"], json!(!popup));
+        *dirty = true;
+    }
+    if f_simple {
+        set_pref(&mut shell.settings, &["notifications", "simple"], json!(!simple));
+        *dirty = true;
+    }
+
+    // el modo simple solo cambia el aviso de Windows
+    let show_simple = on && cfg!(windows);
+    col().w_full().child(page_title("Notificaciones")).child(
+        card_group()
+            .child(r_on)
+            .child_if(on, row_divider)
+            .child_if(on, || r_popup)
+            .child_if(show_simple, row_divider)
+            .child_if(show_simple, || r_simple)
+            .child(row_divider())
+            .child(r_wave)
+            .child(row_divider())
+            .child(r_round),
+    )
+}
+
+// estilo de las letras
+
+fn render_lyrics_style<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
+    use crate::shell::settings_prefs::set_pref;
+    let neon = pref_bool(&shell.settings, &["lyricsStyle", "neon"], false);
+    let fonts = pref_bool(&shell.settings, &["lyricsStyle", "fonts"], false);
+    let face = pref_f32(&shell.settings, &["lyricsStyle", "face"], 1.0) as u8;
+
+    let (r_neon, flip_neon) = toggle_row(ui, id("ly-neon"), None, "Letras en tono neón", neon);
+    if flip_neon {
+        set_pref(&mut shell.settings, &["lyricsStyle", "neon"], serde_json::json!(!neon));
+        *dirty = true;
+    }
+    let (r_fonts, flip_fonts) = toggle_row(ui, id("ly-fonts"), None, "Activar tipografías", fonts);
+    if flip_fonts {
+        set_pref(&mut shell.settings, &["lyricsStyle", "fonts"], serde_json::json!(!fonts));
+        *dirty = true;
+    }
+    let mut group = card_group().child(r_neon).child(row_divider()).child(r_fonts);
+
+    // cada fila se dibuja con su propia letra como muestra
+    let names = ["Minecraft", "Handwritten", "Sans-serif", "Bebas Neue", "Dibujo"];
+    for (i, name) in names.iter().enumerate() {
+        let n = i as u8 + 1;
+        let me = id_at("ly-face", i);
+        if ui.clicked(me) {
+            // elegir una tipografía también enciende el interruptor
+            set_pref(&mut shell.settings, &["lyricsStyle", "face"], serde_json::json!(n));
+            set_pref(&mut shell.settings, &["lyricsStyle", "fonts"], serde_json::json!(true));
+            *dirty = true;
+        }
+        let chosen = fonts && face == n;
+        let h = hover(ui, me);
+        let mut sample = bold(if n == 1 { 15.0 } else { 22.0 }, TEXT);
+        sample.face = n;
+        group = group.child(row_divider()).child(
+            row()
+                .id(me)
+                .w_full()
+                .min_h(52.0)
+                .px(14.0)
+                .py(10.0)
+                .gap(13.0)
+                .radius(20.0)
+                .bg(Color::WHITE.with_alpha(if chosen { 0.12 } else { 0.05 * h }))
+                .child(text("Aa", sample.clone()))
+                .child(col().grow(1.0).min_w(0.0).child(text(*name, sample)))
+                .child_if(chosen, || text("✓", bold(16.0, TEXT))),
+        );
+    }
+    crate::shell::lyrics::apply_style(&shell.settings);
+    col().w_full().child(page_title("Lyrics")).child(group)
 }
 
 // customisation
@@ -1198,6 +1333,8 @@ fn custom_skin_row<'a>(shell: &mut Shell, ui: &mut Ui, _dirty: &mut bool) -> El<
     if ui.clicked(clear_dancer) {
         for e in ["gif","webp","png","jpg","jpeg"] { let _ = std::fs::remove_file(base.join(format!("custom_dancer.{e}"))); }
         shell.custom_dancer_path = None;
+        #[cfg(windows)]
+        super::pet::reload();
         shell.toast("GIF quitado. Reinicia la app para aplicar.".into());
     }
     if ui.clicked(clear_chibi) {
@@ -1217,7 +1354,14 @@ fn custom_skin_row<'a>(shell: &mut Shell, ui: &mut Ui, _dirty: &mut bool) -> El<
             let src = std::path::Path::new(src.trim());
             if src.exists() {
                 let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("gif");
-                let _ = std::fs::copy(src, base.join(format!("custom_dancer.{ext}")));
+                let target = base.join(format!("custom_dancer.{ext}"));
+                if std::fs::copy(src, &target).is_ok() {
+                    // si quedara uno anterior con otra extensión, se cargaría ese en vez del nuevo
+                    for e in ["gif","webp","png","jpg","jpeg"] {
+                        let old = base.join(format!("custom_dancer.{e}"));
+                        if !e.eq_ignore_ascii_case(ext) && old != src { let _ = std::fs::remove_file(old); }
+                    }
+                }
                 saved = true;
             }
         }
@@ -1230,6 +1374,8 @@ fn custom_skin_row<'a>(shell: &mut Shell, ui: &mut Ui, _dirty: &mut bool) -> El<
             }
         }
         if saved {
+            #[cfg(windows)]
+            super::pet::reload();
             shell.toast("Guardado. Reinicia la app para ver el personaje.".into());
         } else {
             shell.toast("No se encontró el archivo. Revisa la ruta.".into());

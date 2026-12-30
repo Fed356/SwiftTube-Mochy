@@ -11,6 +11,8 @@ mod mpris_bridge;
 mod onboarding;
 mod onboarding_girl;
 mod pane;
+#[cfg(windows)]
+mod pet;
 mod phone;
 mod phone_player;
 mod pill;
@@ -231,6 +233,8 @@ pub struct Shell {
     images: Images,
     #[cfg(target_os = "linux")]
     mpris: mpris_bridge::MprisState,
+    #[cfg(windows)]
+    media_keys: Option<std::sync::mpsc::Receiver<crate::media_keys::MediaKey>>,
     #[cfg(target_os = "linux")]
     tray: tray_bridge::TrayState,
 }
@@ -419,6 +423,8 @@ impl Shell {
             images: Images::default(),
             #[cfg(target_os = "linux")]
             mpris: mpris_bridge::MprisState::default(),
+            #[cfg(windows)]
+            media_keys: None,
             #[cfg(target_os = "linux")]
             tray: tray_bridge::TrayState::default(),
         })
@@ -519,8 +525,14 @@ impl Shell {
         // la figura que baila solo se carga si está encendida en Ajustes; apagada no ocupa memoria
         let dancer_on = settings_prefs::pref_bool(&self.settings, &["appearance", "dancer"], true);
         self.skin_art.sync(gpu, renderer, skin, dancer_on);
+        // la mascota sigue al tema y a su ajuste
+        #[cfg(windows)]
+        pet::apply(pet::Mode::from_key(settings_prefs::pref_str(&self.settings, &["behavior", "pet"], "off")), skin);
         #[cfg(target_os = "linux")]
         self.poll_mpris();
+        lyrics::apply_style(&self.settings);
+        #[cfg(windows)]
+        self.poll_media_keys();
         #[cfg(target_os = "linux")]
         self.poll_tray();
         // compile the full player's warp and lyrics bloom shaders only once they're actually needed
@@ -847,10 +859,70 @@ impl Shell {
         }
     }
 
+    #[cfg(windows)]
+    pub fn start_media_keys(&mut self) {
+        self.media_keys = Some(crate::media_keys::start(self.wake.clone()));
+    }
+
+    #[cfg(windows)]
+    fn song_notifications_on(&self) -> bool {
+        settings_prefs::notifications_enabled(&self.settings)
+    }
+
+    // mientras suena, la línea de progreso del aviso del panel avanza con la canción, se vea o no la ventana
+    #[cfg(windows)]
+    fn tick_notice_progress(&self) {
+        if self.playing() && self.song_notifications_on() {
+            crate::notify::progress(self.position(), self.duration());
+        }
+    }
+
+    // ejecuta las teclas multimedia pulsadas desde el último cuadro
+    #[cfg(windows)]
+    fn poll_media_keys(&mut self) {
+        use crate::media_keys::MediaKey;
+        self.tick_notice_progress();
+        let Some(rx) = &self.media_keys else { return };
+        let keys: Vec<MediaKey> = rx.try_iter().collect();
+        for key in keys {
+            if self.profiles.gate {
+                continue;
+            }
+            match key {
+                MediaKey::Previous => self.previous(),
+                MediaKey::Next => self.next(),
+                MediaKey::PlayPause => self.toggle_play(),
+                MediaKey::Stop => self.stop_playback(),
+                MediaKey::NoticeSeek(at) => {
+                    if self.duration() > 0.0 {
+                        self.seek(at * self.duration());
+                    }
+                }
+                // windows quita el aviso al pulsar un botón, así que se vuelve a poner en el panel, sin ventanita;
+                // si la canción cambia, el aviso de canción nueva lo actualiza en su lugar
+                MediaKey::NoticePrevious | MediaKey::NoticePlayPause | MediaKey::NoticeNext => {
+                    match key {
+                        MediaKey::NoticePrevious => self.previous(),
+                        MediaKey::NoticeNext => self.next(),
+                        _ => self.toggle_play(),
+                    }
+                    if self.song_notifications_on() {
+                        if let Some(song) = &self.current {
+                            crate::notify::refresh(&song.title, &song.artist_names(), &song.thumbnail, settings_prefs::notifications_simple_mode(&self.settings), self.position(), self.duration());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // keeps the music going while the window is hidden, taking the backend's answers and the player's news with nothing drawn
     pub fn background(&mut self, time: f32) {
         #[cfg(target_os = "linux")]
         self.poll_mpris();
+        lyrics::apply_style(&self.settings);
+        #[cfg(windows)]
+        self.poll_media_keys();
         #[cfg(target_os = "linux")]
         self.poll_tray();
         let replies: Vec<Reply> = self.backend.replies().collect();
@@ -868,6 +940,9 @@ impl Shell {
 
     // the window was covered, minimised or shown again, and animated covers rest while nobody can see them
     pub fn set_hidden(&mut self, hidden: bool) {
+        if hidden != self.hidden {
+            crate::diag::log(if hidden { "ventana oculta" } else { "ventana visible" });
+        }
         self.hidden = hidden;
         if hidden {
             self.pause_decoders();
@@ -1060,6 +1135,10 @@ impl Shell {
         }
         if !self.full_open && self.tab == Tab::Local && self.local.scanning {
             push(Duration::from_millis(60));
+        }
+        // SwiftTube: la ola del mini reproductor se mueve a 30 hz
+        if !self.full_open && self.playing() && settings_prefs::wave_bar_enabled(&self.settings) && settings_prefs::animations_enabled(&self.settings) {
+            push(Duration::from_millis(33));
         }
         if self.playing() {
             // a 2px progress line moves less than a pixel every 250ms, so 4hz looks identical and keeps idle gpu near zero

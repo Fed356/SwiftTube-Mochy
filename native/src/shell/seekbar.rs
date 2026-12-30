@@ -149,6 +149,43 @@ pub(crate) fn bar<'a>(progress: f32, loaded: f32, thick: f32, knob: f32) -> El<'
     })
 }
 
+// la ola que sube sobre lo ya reproducido. La caja termina en el centro de la línea; `amp` va de 0 (plana) a 1
+pub(crate) fn wave<'a>(progress: f32, thick: f32, amp: f32, time: f32) -> El<'a> {
+    let progress = progress.clamp(0.0, 1.0);
+    let color = match current_skin() {
+        Skin::Miku => Color::hex(0x4ff0ff),
+        Skin::Nakano => Color::hex(0xa9c3ff),
+        Skin::Mai => Color::hex(0xcfd3da),
+        Skin::Marin => Color::hex(0xffe2a0),
+        Skin::Ado => Color::hex(0x4fb6cc),
+        Skin::Custom => crate::theme::custom_accent(),
+        Skin::Mochy | Skin::Original => Color::hex(0xf3e3cf),
+    };
+    paint(move |p: &mut Painter<'_>, r: Rect| {
+        let w = r.w * progress;
+        if amp <= 0.01 || w < 4.0 {
+            return;
+        }
+        // columnas de dos píxeles de pantalla, alineadas para que no se noten las juntas
+        let s = p.scene.scale().max(1.0);
+        let step = 2.0 / s;
+        let x0 = (r.x * s).round() / s;
+        let columns = (w / step).floor() as usize;
+        let base = r.y + r.h - thick * 0.5;
+        // al principio de la canción la ola es pequeña, porque casi no hay línea
+        let rise = (r.h - thick * 0.5) * amp * (w / 60.0).min(1.0);
+        for (phase, alpha) in [(2.4, 0.38), (0.0, 0.9)] {
+            for i in 0..columns {
+                let u = (i as f32 + 0.5) / columns as f32;
+                let h = rise * crate::wave::height(u, time, phase);
+                if h >= 0.3 {
+                    p.scene.fill(Rect::new(x0 + i as f32 * step, base - h, step, h + 0.5), 0.0, color.with_alpha(alpha));
+                }
+            }
+        }
+    })
+}
+
 // la etiqueta junto al título: CV01 para Hatsune Miku, 03 para Miku Nakano (la tercera de las quintillizas)
 pub(crate) fn badge() -> Option<&'static str> {
     match current_skin() {

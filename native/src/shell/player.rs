@@ -569,8 +569,13 @@ fn info_block<'a>(shell: &mut Shell, ui: &mut Ui, cw: f32, h: f32, controls_vis:
     // SwiftTube: la barrita del tema con su perilla, el tiempo en una cajita y lo que lleva descargado
     let themed = super::seekbar::themed();
     let loaded = shell.loaded_fraction();
-    let themed_line = themed.then(|| div().id(seek).h(30.0).w_full().child(super::seekbar::bar(progress, loaded, thick, 26.0).w_full().h_full()));
-    let line = div().id(seek).h(16.0).w_full().child(
+    // SwiftTube: la ola sobre la línea, igual que en el mini reproductor; sube al sonar y se aplana al pausar
+    let wave_on = super::settings_prefs::wave_bar_enabled(&shell.settings);
+    let wave_amp = ui.flag(id("fp-wave"), wave_on && shell.playing(), 0.5);
+    let wave_time = if animations_enabled(&shell.settings) { ui.time() } else { 0.0 };
+    let wave_box = |bottom: f32| div().absolute(None, Some(0.0), Some(bottom), Some(0.0)).h(thick * 0.5 + 14.0).child(super::seekbar::wave(progress, thick, wave_amp, wave_time).w_full().h_full());
+    let themed_line = themed.then(|| div().id(seek).h(30.0).w_full().child(wave_box(15.0)).child(super::seekbar::bar(progress, loaded, thick, 26.0).w_full().h_full()));
+    let line = div().id(seek).h(16.0).w_full().child(wave_box(6.0 + thick * 0.5)).child(
         div()
             .absolute(None, Some(0.0), Some(6.0), Some(0.0))
             .h(thick)
