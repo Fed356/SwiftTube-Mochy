@@ -8,7 +8,7 @@ pub(crate) enum Kind {
     Slide,
     Spiral,
     Quake,
-    Fish,
+    Tnt,
 }
 
 impl Kind {
@@ -19,7 +19,7 @@ impl Kind {
             2 => Some(Kind::Slide),
             3 => Some(Kind::Spiral),
             4 => Some(Kind::Quake),
-            5 => Some(Kind::Fish),
+            5 => Some(Kind::Tnt),
             _ => None,
         }
     }
@@ -29,9 +29,9 @@ impl Kind {
         match self {
             Kind::Book => 0.9,
             Kind::Slide => 0.55,
-            Kind::Spiral => 1.2,
+            Kind::Spiral => 1.4,
             Kind::Quake => 2.1,
-            Kind::Fish => 2.4,
+            Kind::Tnt => 1.9,
         }
     }
 }
@@ -158,31 +158,45 @@ fn slide(s: &Scene, out: &mut [u32], t: f32) {
     }
 }
 
-// un remolino en el centro que se traga todo
+// un portal que se abre detrás de la ventanita y se la traga girando; al llegar, al revés, la expulsa
 fn spiral(s: &Scene, out: &mut [u32], t: f32) {
-    let (cx, cy) = (s.width as f32 / 2.0, s.height as f32 / 2.0);
-    let reach = cx.hypot(cy);
-    let pull = t * t * (3.0 - 2.0 * t) * t.sqrt();
-    let hole = (t * std::f32::consts::PI).sin() * 30.0 * s.scale;
+    let (w, h, m) = (s.width as f32, s.height as f32, s.margin as f32);
+    let (cx, cy) = (m + w / 2.0, m + h / 2.0);
+    let open = smooth(t / 0.25) * (1.0 - smooth((t - 0.8) / 0.2));
+    let gulp = smooth((t - 0.2) / 0.6);
+    let radius = (h * 0.55).max(1.0) * open * (1.0 + 0.06 * (t * 40.0).sin());
+    // el destello en el momento de tragar o de expulsar
+    let flash = (1.0 - (t - 0.8).abs() / 0.12).max(0.0);
+    let ring = h * 0.2 + (t - 0.68).max(0.0) * h * 3.0;
+    let size = 1.0 - gulp;
+    let (sin, cos) = (gulp * gulp * 9.0).sin_cos();
     for py in 0..s.out_height {
         for px in 0..s.out_width {
-            let (dx, dy) = ((px - s.margin) as f32 + 0.5 - cx, (py - s.margin) as f32 + 0.5 - cy);
+            let (dx, dy) = (px as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
             let r = dx.hypot(dy);
-            if r > reach + 2.0 {
-                continue;
-            }
-            // cada punto muestra lo que estaba más afuera y girado: todo cae hacia el centro
-            let from = r + reach * 1.05 * pull;
-            let angle = dy.atan2(dx) - t * t * 9.0 * (1.0 - 0.7 * (r / reach).min(1.0));
-            let value = sample(s, cx + angle.cos() * from - 0.5, cy + angle.sin() * from - 0.5);
             let pixel = &mut out[(py * s.out_width + px) as usize];
-            *pixel = shade(value, 1.0 - 0.5 * t * (1.0 - (r / reach).min(1.0)), 1.0);
-            if hole > 0.5 {
-                // el agujero negro, con un aro claro alrededor
-                let dark = ((hole - r) / (6.0 * s.scale) + 0.5).clamp(0.0, 1.0);
-                over(pixel, shade(0xFF08_0410, 1.0, dark));
-                let ring = (1.0 - (r - hole).abs() / (3.0 * s.scale)).max(0.0) * 0.8;
-                over(pixel, shade(0xFFC9_B0FF, 1.0, ring));
+            if radius > 1.0 && r < radius * 1.5 {
+                let d = r / radius;
+                // brazos de energía que giran hacia el centro
+                let arm = ((dy.atan2(dx) * 3.0 + d * 8.0 + t * 28.0).sin() * 0.5 + 0.5).powi(3);
+                if d < 1.0 {
+                    let color = if arm > 0.55 { 0xFF38_D6FF } else if arm > 0.2 { 0xFF7A_2BE0 } else { 0xFF14_0428 };
+                    over(pixel, shade(color, 0.35 + 0.65 * d, ((1.0 - d) * 12.0).min(1.0)));
+                }
+                let rim = (1.0 - (d - 1.0).abs() / 0.13).max(0.0);
+                over(pixel, shade(0xFFF2_FBFF, 1.0, rim));
+                let halo = (1.0 - (d - 1.0).abs() / 0.5).max(0.0) * (0.4 + 0.6 * arm);
+                over(pixel, shade(0xFF9A_4DFF, 1.0, halo * 0.6));
+            }
+            if size > 0.01 {
+                let (x, y) = ((dx * cos + dy * sin) / size, (dy * cos - dx * sin) / size);
+                if x.abs() <= w / 2.0 && y.abs() <= h / 2.0 {
+                    over(pixel, sample(s, x + w / 2.0 - 0.5, y + h / 2.0 - 0.5));
+                }
+            }
+            if flash > 0.0 {
+                let wave = (1.0 - (r - ring).abs() / (8.0 * s.scale)).max(0.0);
+                over(pixel, shade(0xFFDF_F4FF, 1.0, wave * flash));
             }
         }
     }
@@ -242,63 +256,78 @@ fn quake(s: &Scene, out: &mut [u32], t: f32) {
     }
 }
 
-// una línea gruesa con las puntas redondas; con los dos puntos iguales es un círculo
-fn stroke(s: &Scene, out: &mut [u32], a: (f32, f32), b: (f32, f32), radius: f32, color: u32, alpha: f32) {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let length = (dx * dx + dy * dy).max(0.001);
-    let edge = |v: f32, most: i32| (v.max(0.0) as i32).min(most);
-    for y in edge(a.1.min(b.1) - radius - 1.0, s.out_height)..edge(a.1.max(b.1) + radius + 2.0, s.out_height) {
-        for x in edge(a.0.min(b.0) - radius - 1.0, s.out_width)..edge(a.0.max(b.0) + radius + 2.0, s.out_width) {
-            let (px, py) = (x as f32 + 0.5 - a.0, y as f32 + 0.5 - a.1);
-            let along = ((px * dx + py * dy) / length).clamp(0.0, 1.0);
-            let cover = (radius + 0.5 - (px - dx * along).hypot(py - dy * along)).clamp(0.0, 1.0);
-            if cover > 0.0 {
-                over(&mut out[(y * s.out_width + x) as usize], shade(color, 1.0, cover * alpha));
-            }
+// un cuadrado de un solo color, para que todo se vea hecho de bloques
+fn square(s: &Scene, out: &mut [u32], x: f32, y: f32, w: f32, h: f32, color: u32, alpha: f32) {
+    let edge = |v: f32, most: i32| (v.round().max(0.0) as i32).min(most);
+    for py in edge(y, s.out_height)..edge(y + h, s.out_height) {
+        for px in edge(x, s.out_width)..edge(x + w, s.out_width) {
+            over(&mut out[(py * s.out_width + px) as usize], shade(color, 1.0, alpha));
         }
     }
 }
 
-// un muñeco en un bote lanza la caña, engancha la ventanita y se la lleva; al entrar se ve al revés y la trae
-fn fish(s: &Scene, out: &mut [u32], t: f32) {
+// cae un bloque de TNT, parpadea y explota: la ventanita sale volando en cubos
+fn tnt(s: &Scene, out: &mut [u32], t: f32) {
     let (w, h, m, k) = (s.width as f32, s.height as f32, s.margin as f32, s.scale);
-    let cast = smooth(t / 0.3);
-    let pull = smooth((t - 0.35) / 0.55);
-    let boat = smooth(t / 0.08) * (1.0 - smooth((t - 0.9) / 0.1));
-    let (bx, by) = (m * 0.48, m + h * 0.9 + (t * 18.0).sin() * 3.0 * k);
-    let at = |x: f32, y: f32| (bx + x * k, by + y * k);
-    let tip = at(78.0, -112.0);
+    let (cx, cy) = (m + w / 2.0, m + h / 2.0);
+    let boom = ((t - 0.6) / 0.4).max(0.0);
+    let blink = t > 0.15 && boom == 0.0 && ((t - 0.15) * 14.0) as i32 % 2 == 0;
 
-    // la ventanita viaja hacia el bote y se encoge
-    let size = 1.0 - 0.9 * pull;
-    let from = (m + w / 2.0, m + h / 2.0);
-    let to = at(70.0, -20.0);
-    let centre = (from.0 + (to.0 - from.0) * pull, from.1 + (to.1 - from.1) * pull - (pull * std::f32::consts::PI).sin() * 60.0 * k);
-    let fade = 1.0 - smooth((t - 0.86) / 0.08);
-    let (left, top) = (centre.0 - w * size / 2.0, centre.1 - h * size / 2.0);
-    for py in (top.max(0.0) as i32)..((top + h * size + 1.0) as i32).min(s.out_height) {
-        for px in (left.max(0.0) as i32)..((left + w * size + 1.0) as i32).min(s.out_width) {
-            let value = sample(s, (px as f32 + 0.5 - left) / size - 0.5, (py as f32 + 0.5 - top) / size - 0.5);
-            over(&mut out[(py * s.out_width + px) as usize], shade(value, 1.0, fade));
+    // la ventanita, partida en cubos que solo se separan al explotar
+    let cell = (28.0 * k).max(4.0);
+    for row in 0..(h / cell).ceil() as i32 {
+        for column in 0..(w / cell).ceil() as i32 {
+            let (x, y) = (column as f32 * cell, row as f32 * cell);
+            let (away_x, away_y) = ((x + cell / 2.0) / w - 0.5, (y + cell / 2.0) / h - 0.5);
+            let speed = 0.7 + noise(column, row, 7);
+            let size = 1.0 - 0.5 * boom;
+            let left = m + x + away_x * boom * speed * m * 3.0;
+            let top = m + y + away_y * boom * speed * m * 2.0 - boom * m * 0.6 + boom * boom * m * 1.4;
+            let (wide, high) = (cell.min(w - x) * size, cell.min(h - y) * size);
+            for py in (top.round().max(0.0) as i32)..((top + high).round() as i32).min(s.out_height) {
+                for px in (left.round().max(0.0) as i32)..((left + wide).round() as i32).min(s.out_width) {
+                    let value = sample(s, x + (px as f32 + 0.5 - left) / size - 0.5, y + (py as f32 + 0.5 - top) / size - 0.5);
+                    over(&mut out[(py * s.out_width + px) as usize], shade(value, 1.0, 1.0 - boom * boom));
+                }
+            }
         }
     }
 
-    // todo lleva un borde oscuro para verse sobre cualquier fondo
-    let hook = (tip.0 + (centre.0 - tip.0) * cast, tip.1 + (top - tip.1) * cast - (cast * std::f32::consts::PI).sin() * 50.0 * k);
-    for (extra, ink) in [(1.6, 0xFF10_0C14u32), (0.0, 0xFFFF_FFFFu32)] {
-        let mut line = |a, b, r: f32, color: u32| stroke(s, out, a, b, (r + extra) * k, if extra > 0.0 { ink } else { color }, boat);
-        line(tip, hook, 0.6, ink);
-        line(hook, hook, 3.0, ink);
-        line(at(6.0, -30.0), tip, 1.6, 0xFFD9_A066); // la caña
-        line(at(-20.0, -58.0), at(-20.0, -58.0), 9.0, ink); // cabeza
-        line(at(-20.0, -48.0), at(-18.0, -20.0), 2.4, ink); // cuerpo
-        line(at(-20.0, -40.0), at(8.0, -31.0), 2.2, ink); // brazos
-        line(at(-18.0, -20.0), at(2.0, -12.0), 2.2, ink); // pierna
-        line(at(-52.0, -10.0), at(42.0, -10.0), 4.0, 0xFFB5_6A36); // borde del bote
-        line(at(-40.0, 4.0), at(30.0, 4.0), 8.0, 0xFF8A_4B22); // casco
-        line(at(-52.0, -10.0), at(-40.0, 4.0), 5.0, 0xFF8A_4B22);
-        line(at(42.0, -10.0), at(30.0, 4.0), 5.0, 0xFF8A_4B22);
-        line(at(-68.0, 18.0), at(62.0, 18.0), 2.0, 0xFF5F_C8FF); // agua
+    if boom == 0.0 {
+        // el bloque: 16 por 16 cuadritos, como en el juego
+        let fall = 1.0 - smooth(t / 0.15);
+        let unit = 7.0 * k * (1.0 + 0.18 * ((t - 0.45) / 0.15).clamp(0.0, 1.0));
+        let (left, top) = (cx - unit * 8.0, cy - unit * 8.0 - fall * m);
+        let alpha = smooth(t / 0.08);
+        let mut block = |x: i32, y: i32, wide: i32, high: i32, color: u32| {
+            let color = if blink { 0xFFFF_FFFF } else { color };
+            square(s, out, left + x as f32 * unit, top + y as f32 * unit, wide as f32 * unit + 0.5, high as f32 * unit + 0.5, color, alpha);
+        };
+        block(0, 0, 16, 16, 0xFFD9_2B1C);
+        for stripe in 0..4 {
+            block(stripe * 4 + 3, 0, 1, 16, 0xFF8E_160E);
+        }
+        block(0, 5, 16, 6, 0xFFEC_E7DF);
+        // las letras T N T
+        for start in [1, 11] {
+            block(start, 6, 4, 1, 0xFF15_1212);
+            block(start + 1, 7, 2, 3, 0xFF15_1212);
+        }
+        block(6, 6, 1, 4, 0xFF15_1212);
+        block(9, 6, 1, 4, 0xFF15_1212);
+        block(7, 7, 1, 1, 0xFF15_1212);
+        block(8, 8, 1, 1, 0xFF15_1212);
+        // la mecha
+        block(7, -3, 2, 3, 0xFF3A_3330);
+    } else {
+        // humo y fuego cuadrados
+        for i in 0..70 {
+            let angle = noise(i, 1, 3) * std::f32::consts::TAU;
+            let far = (0.3 + noise(i, 2, 5)) * m * 1.1 * (1.0 - (1.0 - boom).powi(3));
+            let side = (10.0 + 22.0 * noise(i, 3, 9)) * k * (1.0 - 0.5 * boom);
+            let color = [0xFFFF_FFFF, 0xFFFF_B21E, 0xFFE8_4A12, 0xFF8C_8C8C, 0xFF55_5555][i as usize % 5];
+            square(s, out, cx + angle.cos() * far * 1.3 - side / 2.0, cy + angle.sin() * far - side / 2.0, side, side, color, 1.0 - boom);
+        }
     }
 }
 
@@ -316,6 +345,6 @@ pub(crate) fn frame(kind: Kind, out: &mut [u32], out_width: i32, shot: &[u32], w
         Kind::Slide => slide(&s, out, t),
         Kind::Spiral => spiral(&s, out, t),
         Kind::Quake => quake(&s, out, t),
-        Kind::Fish => fish(&s, out, t),
+        Kind::Tnt => tnt(&s, out, t),
     }
 }

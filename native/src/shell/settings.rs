@@ -1154,7 +1154,7 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
         .child(action_pill(ui, back, "‹ Anterior", false, false))
         .child(action_pill(ui, forward, "Siguiente ›", false, false));
     let mut styles = row().w_full().scroll_x(strip).gap(10.0).px(14.0).py(10.0);
-    for (i, (key, label)) in [("libro", "Libro"), ("deslizar", "Deslizar abajo"), ("espiral", "Espiral"), ("temblor", "Temblor y polvo"), ("pescar", "Pescador")].into_iter().enumerate() {
+    for (i, (key, label)) in [("libro", "Libro"), ("deslizar", "Deslizar abajo"), ("espiral", "Portal"), ("temblor", "Temblor y polvo"), ("tnt", "TNT de Minecraft")].into_iter().enumerate() {
         let me = id_at("nt-style", i);
         let picture_id = id_at("nt-preview", i);
         if ui.clicked(me) || (cfg!(windows) && ui.clicked(picture_id)) {
