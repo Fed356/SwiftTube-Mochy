@@ -1033,7 +1033,7 @@ fn render_behavior<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
     let pet = pref_str(&shell.settings, &["behavior", "pet"], "off").to_string();
     let desk_note = ("El personaje de tu tema en el escritorio; las ventanas lo tapan", TEXT_SECONDARY);
     let (r_desk, f_desk) = toggle_row_note(ui, id("bh-pet-desk"), Some("home"), "Solo en el escritorio", desk_note, pet == "desktop");
-    let always_note = ("Encima de todo, también en pantalla completa. Clic derecho para bloquearlo", TEXT_SECONDARY);
+    let always_note = ("Encima de todo, también en pantalla completa. Clic derecho para bloquearlo. No se pausa nunca, aunque el escritorio no esté enfocado (en \"Solo en el escritorio\" sí se detiene)", TEXT_SECONDARY);
     let (r_always, f_always) = toggle_row_note(ui, id("bh-pet-always"), Some("sparkles"), "Siempre visible", always_note, pet == "always");
     for (flipped, mode) in [(f_desk, "desktop"), (f_always, "always")] {
         if flipped {

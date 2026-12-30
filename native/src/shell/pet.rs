@@ -6,7 +6,7 @@ use std::cell::{Cell, OnceCell};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Mode {
@@ -228,6 +228,9 @@ struct State {
     bits: *mut u32,
     canvas_height: i32,
     born: Instant,
+    // en pausa (otra ventana tiene el foco): desde cuándo, y cuánto tiempo lleva parada en total para seguir donde se quedó
+    frozen: Cell<Option<Instant>>,
+    idle: Cell<Duration>,
     drawn: Cell<(usize, i32)>,
     ticks: Cell<u32>,
     locked: Cell<bool>,
@@ -267,7 +270,7 @@ unsafe fn save(hwnd: *mut c_void, locked: bool) {
 // pinta el cuadro que toca, si cambió
 unsafe fn draw(hwnd: *mut c_void, state: &State) {
     let art = &state.art;
-    let time = state.born.elapsed().as_secs_f32();
+    let time = state.born.elapsed().saturating_sub(state.idle.get()).as_secs_f32();
     let frame = (time / art.secs) as usize % art.frames.len().max(1);
     let room = state.canvas_height - art.height;
     let top = if art.bounce { room - ((time * std::f32::consts::TAU).sin().abs() * room as f32) as i32 } else { room };
@@ -328,6 +331,26 @@ unsafe fn arrange(hwnd: *mut c_void, state: &State) {
     } else {
         SetWindowPos(hwnd, -2, 0, 0, 0, 0, KEEP_PLACE);
         SetWindowPos(hwnd, 1, 0, 0, 0, 0, KEEP_PLACE);
+    }
+}
+
+// solo en el modo escritorio: si hay otra ventana al frente la mascota se queda quieta; "siempre visible" nunca se pausa
+fn unfocused(state: &State) -> bool {
+    state.mode == Mode::Desktop && state.raised.get() == Some(false)
+}
+
+// congela o reanuda la animación según el foco; devuelve si está en pausa
+fn pause_when_unfocused(state: &State) -> bool {
+    if unfocused(state) && state.grab.get().is_none() {
+        if state.frozen.get().is_none() {
+            state.frozen.set(Some(Instant::now()));
+        }
+        true
+    } else {
+        if let Some(since) = state.frozen.take() {
+            state.idle.set(state.idle.get() + since.elapsed());
+        }
+        false
     }
 }
 
@@ -412,7 +435,9 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
                         drop_pet(hwnd, state);
                     }
                 }
-                draw(hwnd, state);
+                if !pause_when_unfocused(state) {
+                    draw(hwnd, state);
+                }
                 let ticks = state.ticks.get().wrapping_add(1);
                 state.ticks.set(ticks);
                 if ticks % 20 == 0 && state.grab.get().is_none() && !state.menu_open.get() {
@@ -481,6 +506,8 @@ fn run(id: u64, mode: Mode, skin: Skin) {
                 bits: bits.cast(),
                 canvas_height,
                 born: Instant::now(),
+                frozen: Cell::new(None),
+                idle: Cell::new(Duration::ZERO),
                 drawn: Cell::new((usize::MAX, 0)),
                 ticks: Cell::new(0),
                 locked: Cell::new(locked),
