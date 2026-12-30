@@ -321,7 +321,8 @@ unsafe fn arrange(hwnd: *mut c_void, state: &State) {
     if class == "Shell_TrayWnd" && state.raised.get().is_some() {
         return;
     }
-    let desktop = class == "Progman" || class == "WorkerW";
+    // con otro monitor, el escritorio puede tener el foco mientras un programa sigue encima de la mascota
+    let desktop = (class == "Progman" || class == "WorkerW") && !crate::desktop::covered(hwnd, front);
     if state.raised.get() == Some(desktop) {
         return;
     }

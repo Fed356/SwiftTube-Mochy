@@ -952,7 +952,8 @@ unsafe fn arrange(hwnd: *mut c_void, raised: &Cell<Option<bool>>) {
     if (class == "Shell_TrayWnd" || class.starts_with("SwiftTubeLetras")) && raised.get().is_some() {
         return;
     }
-    let desktop = class == "Progman" || class == "WorkerW";
+    // con otro monitor, el escritorio puede tener el foco mientras un programa sigue encima
+    let desktop = (class == "Progman" || class == "WorkerW") && !crate::desktop::covered(hwnd, front);
     if raised.get() == Some(desktop) {
         return;
     }

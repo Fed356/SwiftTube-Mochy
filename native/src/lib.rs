@@ -21,6 +21,8 @@ mod overlay;
 #[cfg(windows)]
 mod popup;
 #[cfg(windows)]
+mod desktop;
+#[cfg(windows)]
 mod popup_anim;
 mod shell;
 mod system;
