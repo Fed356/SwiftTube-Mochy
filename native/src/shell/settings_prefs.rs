@@ -27,7 +27,7 @@ pub(crate) enum Category {
 
 impl Category {
     // SwiftTube: sin Módulos, Perfiles ni Experimental
-    pub(crate) const ALL: [Category; 11] = [
+    pub(crate) const ALL: [Category; 12] = [
         Category::AudioLab,
         Category::Playback,
         Category::NowPlaying,
