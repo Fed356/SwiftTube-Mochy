@@ -617,6 +617,32 @@ unsafe fn write_line(dc: *mut c_void, face: u8, scale: f32, text_size: f32, valu
     }
 }
 
+// en pausa: cuánto está levantada cada una de las tres notas, de 0 a 1. Saltan de una en una, sin parar
+fn note_hops() -> [f32; 3] {
+    static BORN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    // cada salto dura 0.4 s
+    let turn = (BORN.get_or_init(Instant::now).elapsed().as_secs_f32() / 0.4) % 3.0;
+    std::array::from_fn(|i| {
+        let local = turn - i as f32;
+        if (0.0..1.0).contains(&local) { (local * std::f32::consts::PI).sin() } else { 0.0 }
+    })
+}
+
+// las tres notas por separado, cada una a su altura
+unsafe fn write_notes(dc: *mut c_void, face: u8, scale: f32, text_size: f32, area: Rect, hops: [f32; 3]) {
+    let size = 27.0 * text_size * scale * size_factor(face);
+    let room = (area.bottom - area.top) as f32;
+    let jump = (size * 0.5).min((room - size * 1.2) / 2.0).max(4.0 * scale);
+    let step = (size * 2.2).round() as i32;
+    let middle = (area.left + area.right) / 2;
+    for (i, hop) in hops.into_iter().enumerate() {
+        let x = middle + (i as i32 - 1) * step;
+        let up = (hop * jump).round() as i32;
+        let rect = Rect { left: x - step / 2, top: area.top - up, right: x + step / 2, bottom: area.bottom - up };
+        write(dc, face, size, "\u{266A}", rect, CENTER | ONE_LINE | MIDDLE);
+    }
+}
+
 // la línea que toca ahora y la siguiente
 fn lines_at(song: &Song, now: f64) -> (&str, &str) {
     if song.lines.is_empty() {
@@ -733,6 +759,9 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     let l = &view.layout;
     let (position, sung, duration, playing) = now_playing();
     let (line, next) = lines_at(&song, sung);
+    // con la canción en pausa, las tres notas saltando ocupan el lugar de la línea
+    let hops = (!playing && duration > 0.0).then(note_hops);
+    let line = if hops.is_some() { "\u{266A} \u{266A} \u{266A}" } else { line };
 
     if *state.wanted.borrow() != song.cover {
         *state.wanted.borrow_mut() = song.cover.clone();
@@ -758,7 +787,7 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     let part = if duration > 0.0 { (position / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
     let filled = ((l.bar.right - l.bar.left) as f32 * part).round() as i32;
     let look = format!(
-        "{}|{}|{line}|{next}|{ready}|{playing}|{fade:.2}|{}|{}|{:?}|{:?}|{}|{}",
+        "{hops:.2?}|{}|{}|{line}|{next}|{ready}|{playing}|{fade:.2}|{}|{}|{:?}|{:?}|{}|{}",
         song.title, song.artist, config.back, config.ink, config.face, config.neon, l.width, config.text_size
     );
     // la ola sube mientras la canción avanza y se aplana en pausa
@@ -800,7 +829,10 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     let soft = pen.take_mask();
     ink(&mut canvas, width, &soft, scale, None, WHITE, config.ink * 0.62);
 
-    write_line(pen.dc, config.face, scale, config.text_size, line, l.line);
+    match hops {
+        Some(hops) => write_notes(pen.dc, config.face, scale, config.text_size, l.line, hops),
+        None => write_line(pen.dc, config.face, scale, config.text_size, line, l.line),
+    }
     let words = pen.take_mask();
     ink(&mut canvas, width, &words, scale, neon, WHITE, config.ink * (0.25 + 0.75 * fade));
 

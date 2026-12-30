@@ -92,8 +92,11 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     let Some(song) = SONG.lock().ok().and_then(|s| s.clone()) else { return };
     let scale = state.dpi * state.zoom.get();
     let l = state.layout();
-    let (_, sung, duration, _) = now_playing();
+    let (_, sung, duration, playing) = now_playing();
     let (line, next) = lines_at(&song, sung);
+    // con la canción en pausa, las tres notas saltando ocupan el lugar de la línea
+    let hops = (!playing && duration > 0.0).then(note_hops);
+    let line = if hops.is_some() { "\u{266A} \u{266A} \u{266A}" } else { line };
 
     if *state.wanted.borrow() != song.cover {
         *state.wanted.borrow_mut() = song.cover.clone();
@@ -111,9 +114,9 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     let party = song.lines.last().map(|last| {
         let end = if duration > 10.0 { last.1.min(duration - 4.0).max(last.0 + 1.0) } else { last.1 };
         (sung - end) as f32
-    }).filter(|since| *since > 0.0);
-    let part = if config.words { words_sung(&song, sung) } else { None };
-    let look = format!("{line}|{next}|{fade:.2}|{}|{}|{}|{}|{tones:?}|{part:?}|{party:?}|{}", config.locked, config.face, config.neon, l.width, config.words);
+    }).filter(|since| *since > 0.0 && hops.is_none());
+    let part = if config.words && hops.is_none() { words_sung(&song, sung) } else { None };
+    let look = format!("{hops:.2?}|{line}|{next}|{fade:.2}|{}|{}|{}|{}|{tones:?}|{part:?}|{party:?}|{}", config.locked, config.face, config.neon, l.width, config.words);
     if *state.drawn.borrow() == look {
         return;
     }
@@ -136,7 +139,10 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     write(pen.dc, config.face, 21.0 * scale * size_factor(config.face), next, l.next, CENTER | ONE_LINE | MIDDLE | ELLIPSIS);
     let soft = pen.take_mask();
     ink(&mut canvas, width, &soft, scale, None, WHITE, 0.62);
-    write_line(pen.dc, config.face, scale, 1.5, line, l.line);
+    match hops {
+        Some(hops) => write_notes(pen.dc, config.face, scale, 1.5, l.line, hops),
+        None => write_line(pen.dc, config.face, scale, 1.5, line, l.line),
+    }
     let mut words = pen.take_mask();
     if let Some(part) = part {
         dim_unsung(&mut words, l.width as usize, part, scale);
