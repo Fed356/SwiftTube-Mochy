@@ -291,6 +291,17 @@ impl ApplicationHandler for App {
         }
     }
 
+    // al cerrar la app, la ventana tiembla y se vuelve polvo
+    #[cfg(windows)]
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Some(window) = self.running.as_ref().and_then(|r| r.window.clone()) else { return };
+        let Ok(handle) = window.window_handle() else { return };
+        if let RawWindowHandle::Win32(win) = handle.as_raw() {
+            unsafe { popup::crumble_app(win.hwnd.get() as *mut std::ffi::c_void, window.scale_factor() as f32) };
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(r) = &mut self.running else { return };
         // events still queued for a window the tray destroyed are dropped

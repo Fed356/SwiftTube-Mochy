@@ -882,6 +882,86 @@ unsafe fn let_go(hwnd: *mut c_void, state: &State) -> bool {
 
 // las animaciones de entrada y salida van en otra ventana más grande, transparente y que no tapa los clics.
 // `kind` en None es la de siempre (se deshace en partículas); `entering` la reproduce al revés, para aparecer
+// el temblor y polvo para cualquier ventana: la tarjeta flotante, las mascotas y la app al cerrarse.
+// `pixels` es lo que se ve en la ventana; al entrar, el polvo se junta y deja la ventana puesta
+pub(crate) unsafe fn crumble(hwnd: *mut c_void, pixels: &[u32], width: i32, scale: f32, entering: bool) {
+    let mut at = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+    if width <= 0 || pixels.len() < width as usize || GetWindowRect(hwnd, &mut at) == 0 {
+        return;
+    }
+    let height = pixels.len() as i32 / width;
+    let margin = (220.0 * scale).round() as i32;
+    let size = Size { width: width + 2 * margin, height: height + 2 * margin };
+    let Some(mut air) = Surface::new(size.width, size.height) else { return };
+    let class = wide("STATIC");
+    let dust = CreateWindowExW(
+        0x0008_0000 | 0x0000_0020 | 0x0000_0008 | 0x0000_0080 | 0x0800_0000,
+        class.as_ptr(),
+        class.as_ptr(),
+        0x8000_0000,
+        at.left - margin,
+        at.top - margin,
+        size.width,
+        size.height,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        GetModuleHandleW(std::ptr::null()),
+        std::ptr::null_mut(),
+    );
+    if dust.is_null() {
+        return;
+    }
+    let origin = Point { x: 0, y: 0 };
+    let blend = Blend { op: 0, flags: 0, alpha: 255, format: 1 };
+    let secs = Kind::Quake.secs();
+    let born = Instant::now();
+    let mut shown = false;
+    while born.elapsed().as_secs_f32() < secs {
+        let t = if shown { born.elapsed().as_secs_f32() / secs } else { 0.0 };
+        popup_anim::frame(Kind::Quake, air.pixels(), size.width, pixels, width, margin, if entering { 1.0 - t } else { t }, scale);
+        UpdateLayeredWindow(dust, std::ptr::null_mut(), std::ptr::null(), &size, air.dc, &origin, 0, &blend, 2);
+        if !shown {
+            shown = true;
+            ShowWindow(dust, 4);
+            ShowWindow(hwnd, 0);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(12));
+    }
+    if entering {
+        ShowWindow(hwnd, 4);
+    }
+    DestroyWindow(dust);
+}
+
+// la ventana de la app no guarda sus píxeles, así que se le toma una foto a la pantalla
+pub(crate) unsafe fn crumble_app(hwnd: *mut c_void, scale: f32) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetDC(hwnd: *mut c_void) -> *mut c_void;
+        fn ReleaseDC(hwnd: *mut c_void, dc: *mut c_void) -> i32;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn IsIconic(hwnd: *mut c_void) -> i32;
+    }
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn BitBlt(to: *mut c_void, x: i32, y: i32, w: i32, h: i32, from: *mut c_void, fx: i32, fy: i32, op: u32) -> i32;
+    }
+    let mut at = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+    if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 || GetWindowRect(hwnd, &mut at) == 0 {
+        return;
+    }
+    let (width, height) = (at.right - at.left, at.bottom - at.top);
+    let Some(mut shot) = Surface::new(width, height) else { return };
+    let screen = GetDC(std::ptr::null_mut());
+    BitBlt(shot.dc, 0, 0, width, height, screen, at.left, at.top, 0x00CC_0020);
+    ReleaseDC(std::ptr::null_mut(), screen);
+    GdiFlush();
+    for pixel in shot.pixels().iter_mut() {
+        *pixel |= 0xFF00_0000;
+    }
+    crumble(hwnd, shot.pixels(), width, scale, false);
+}
+
 unsafe fn animate(hwnd: *mut c_void, state: &State, kind: Option<Kind>, entering: bool) {
     let l = &state.layout;
     let mut at = Rect { left: 0, top: 0, right: 0, bottom: 0 };

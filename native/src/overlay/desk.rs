@@ -89,6 +89,8 @@ thread_local! {
 }
 
 unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
+    // la letra del escritorio no se deshace en polvo
+    super::LAST.with(|last| last.borrow_mut().0.clear());
     let Some(song) = SONG.lock().ok().and_then(|s| s.clone()) else { return };
     let scale = state.dpi * state.zoom.get();
     let l = state.layout();

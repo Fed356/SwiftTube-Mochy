@@ -877,6 +877,8 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
 
     let Some(mut pen) = Surface::new(l.width, l.height) else { return };
     pen.pixels().copy_from_slice(&canvas);
+    // se guarda lo último dibujado, para deshacerlo en polvo al quitar la tarjeta
+    LAST.with(|last| *last.borrow_mut() = (canvas.clone(), width));
     let size = Size { width: l.width, height: l.height };
     let origin = Point { x: 0, y: 0 };
     // mezcla con la transparencia de cada píxel
@@ -1124,6 +1126,7 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
         match message {
             WM_TIMER => {
                 let Some(config) = config() else {
+                    dust(hwnd, false);
                     DestroyWindow(hwnd);
                     return;
                 };
@@ -1299,10 +1302,21 @@ fn run() {
         });
         ShowWindow(hwnd, 4);
         keep_on_top(hwnd);
+        dust(hwnd, true);
         SetTimer(hwnd, 1, TICK_MS, std::ptr::null());
         let mut msg: Msg = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             DispatchMessageW(&msg);
         }
     }
+}
+
+thread_local! {
+    // los píxeles de la tarjeta; vacío cuando lo que se ve es solo la letra en el escritorio
+    static LAST: std::cell::RefCell<(Vec<u32>, i32)> = const { std::cell::RefCell::new((Vec::new(), 0)) };
+}
+
+unsafe fn dust(hwnd: *mut c_void, entering: bool) {
+    let (pixels, width) = LAST.with(|last| last.borrow().clone());
+    crate::popup::crumble(hwnd, &pixels, width, 1.0, entering);
 }

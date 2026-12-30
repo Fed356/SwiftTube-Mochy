@@ -269,7 +269,7 @@ fn square(s: &Scene, out: &mut [u32], x: f32, y: f32, w: f32, h: f32, color: u32
     }
 }
 
-// cae un bloque de TNT, parpadea y explota: la ventanita sale volando en cubos
+// parpadea como la TNT y explota: la ventanita sale volando en cubos
 fn tnt(s: &Scene, out: &mut [u32], t: f32) {
     let (w, h, m, k) = (s.width as f32, s.height as f32, s.margin as f32, s.scale);
     let (cx, cy) = (m + w / 2.0, m + h / 2.0);
@@ -290,39 +290,15 @@ fn tnt(s: &Scene, out: &mut [u32], t: f32) {
             for py in (top.round().max(0.0) as i32)..((top + high).round() as i32).min(s.out_height) {
                 for px in (left.round().max(0.0) as i32)..((left + wide).round() as i32).min(s.out_width) {
                     let value = sample(s, x + (px as f32 + 0.5 - left) / size - 0.5, y + (py as f32 + 0.5 - top) / size - 0.5);
+                    // parpadea en blanco mientras corre la mecha
+                    let value = if blink { shade(value, 1.0, 1.0) | ((value >> 24) * 0x0001_0101) } else { value };
                     over(&mut out[(py * s.out_width + px) as usize], shade(value, 1.0, 1.0 - boom * boom));
                 }
             }
         }
     }
 
-    if boom == 0.0 {
-        // el bloque: 16 por 16 cuadritos, como en el juego
-        let fall = 1.0 - smooth(t / 0.15);
-        let unit = 7.0 * k * (1.0 + 0.18 * ((t - 0.45) / 0.15).clamp(0.0, 1.0));
-        let (left, top) = (cx - unit * 8.0, cy - unit * 8.0 - fall * m);
-        let alpha = smooth(t / 0.08);
-        let mut block = |x: i32, y: i32, wide: i32, high: i32, color: u32| {
-            let color = if blink { 0xFFFF_FFFF } else { color };
-            square(s, out, left + x as f32 * unit, top + y as f32 * unit, wide as f32 * unit + 0.5, high as f32 * unit + 0.5, color, alpha);
-        };
-        block(0, 0, 16, 16, 0xFFD9_2B1C);
-        for stripe in 0..4 {
-            block(stripe * 4 + 3, 0, 1, 16, 0xFF8E_160E);
-        }
-        block(0, 5, 16, 6, 0xFFEC_E7DF);
-        // las letras T N T
-        for start in [1, 11] {
-            block(start, 6, 4, 1, 0xFF15_1212);
-            block(start + 1, 7, 2, 3, 0xFF15_1212);
-        }
-        block(6, 6, 1, 4, 0xFF15_1212);
-        block(9, 6, 1, 4, 0xFF15_1212);
-        block(7, 7, 1, 1, 0xFF15_1212);
-        block(8, 8, 1, 1, 0xFF15_1212);
-        // la mecha
-        block(7, -3, 2, 3, 0xFF3A_3330);
-    } else {
+    if boom > 0.0 {
         // humo y fuego cuadrados
         for i in 0..70 {
             let angle = noise(i, 1, 3) * std::f32::consts::TAU;

@@ -426,6 +426,7 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
         match message {
             WM_TIMER => {
                 if CURRENT.load(Ordering::SeqCst) != state.id {
+                    dust(hwnd, state, false);
                     DestroyWindow(hwnd);
                     return;
                 }
@@ -556,6 +557,7 @@ fn run(id: u64, mode: Mode, skin: Skin) {
                     draw(hwnd, state);
                     ShowWindow(hwnd, 4);
                     arrange(hwnd, state);
+                    dust(hwnd, state, true);
                 }
             });
             SetTimer(hwnd, 1, TICK_MS, std::ptr::null());
@@ -568,4 +570,11 @@ fn run(id: u64, mode: Mode, skin: Skin) {
         DeleteObject(bitmap);
         DeleteDC(dc);
     }
+}
+
+// la mascota llega y se va con temblor y polvo
+unsafe fn dust(hwnd: *mut c_void, state: &State, entering: bool) {
+    let width = state.art.width;
+    let pixels = std::slice::from_raw_parts(state.bits, (width * state.canvas_height) as usize);
+    crate::popup::crumble(hwnd, pixels, width, 1.0, entering);
 }
