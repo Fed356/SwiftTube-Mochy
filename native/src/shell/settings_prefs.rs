@@ -137,6 +137,8 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Brillo en alta calidad", keywords: "glow bloom lyrics", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Color del neón", keywords: "neon lyrics letras color cancion varios cian", cat: Category::Lyrics, sub: None },
     SearchEntry { title: "Overlay de letras", keywords: "overlay lyrics escritorio flotante transparencia posicion bloquear", cat: Category::Overlay, sub: None },
+    SearchEntry { title: "Overlay solo en el escritorio", keywords: "overlay lyrics escritorio ventanas tapan encima de todo", cat: Category::Overlay, sub: None },
+    SearchEntry { title: "Tamaño de las letras del overlay", keywords: "overlay lyrics tamano letra texto grande pequeno", cat: Category::Overlay, sub: None },
     SearchEntry { title: "Ahorro de datos", keywords: "bandwidth low", cat: Category::Behavior, sub: None },
     SearchEntry { title: "Ahorro en segundo plano", keywords: "background ram memory battery sleep light low power", cat: Category::Behavior, sub: None },
     SearchEntry { title: "Mascota", keywords: "mascota pet gif personaje escritorio flotante bloquear", cat: Category::Behavior, sub: None },
@@ -439,6 +441,16 @@ pub(crate) fn overlay_transparency(s: &AppSettings) -> f32 {
 
 pub(crate) fn overlay_text_transparency(s: &AppSettings) -> f32 {
     pref_f32(s, &["overlay", "textTransparency"], 0.0).clamp(0.0, 80.0)
+}
+
+// solo en el escritorio: las ventanas tapan el overlay
+pub(crate) fn overlay_desktop_only(s: &AppSettings) -> bool {
+    pref_bool(s, &["overlay", "desktopOnly"], false)
+}
+
+// el tamaño de la letra que se canta en el overlay, en % del normal
+pub(crate) fn overlay_text_size(s: &AppSettings) -> f32 {
+    pref_f32(s, &["overlay", "textSize"], 100.0).clamp(70.0, 160.0)
 }
 
 pub(crate) fn search_matches(query: &str) -> Vec<&'static SearchEntry> {

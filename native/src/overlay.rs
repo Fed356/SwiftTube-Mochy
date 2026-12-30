@@ -6,6 +6,7 @@ use crate::media_keys::{push, MediaKey};
 use crate::neon::{blend, palette, CYAN};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::Instant;
@@ -21,15 +22,26 @@ pub(crate) struct Config {
     pub face: u8,
     // 0 sin neón, 1 cian, 2 un color de la canción, 3 varios
     pub neon: u8,
+    // solo se ve en el escritorio: las ventanas lo tapan, como la mascota en ese modo
+    pub desktop_only: bool,
+    // el tamaño de la letra que se canta, de 0.7 a 1.6 veces el normal
+    pub text_size: f32,
 }
 
 // la carátula ya preparada
 #[derive(Clone)]
 struct Cover {
     url: String,
+    picture: Arc<image::DynamicImage>,
+    tones: [[f32; 3]; 3],
+}
+
+// la carátula ya ajustada al tamaño de la tarjeta: la miniatura y el fondo
+struct Scaled {
+    url: String,
+    width: i32,
     thumb: Vec<u8>,
     back: Vec<u8>,
-    tones: [[f32; 3]; 3],
 }
 
 // lo que suena y su letra
@@ -105,6 +117,11 @@ const WIDTH: f32 = 460.0;
 const HEIGHT: f32 = 190.0;
 const RADIUS: f32 = 18.0;
 const TICK_MS: u32 = 33;
+// cuánto se puede encoger y agrandar la tarjeta arrastrando su esquina, respecto al tamaño normal
+const MIN_ZOOM: f32 = 0.7;
+const MAX_ZOOM: f32 = 1.8;
+// la esquina de abajo a la derecha que se agarra para cambiar el tamaño
+const GRIP: f32 = 20.0;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -121,6 +138,7 @@ impl Rect {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Layout {
     width: i32,
     height: i32,
@@ -132,6 +150,22 @@ struct Layout {
     line: Rect,
     next: Rect,
     bar: Rect,
+    grip: Rect,
+}
+
+// todo lo que depende del tamaño: las medidas, la escala y los iconos ya al tamaño de los botones
+struct View {
+    layout: Layout,
+    scale: f32,
+    icons: Rc<[Option<Vec<u8>>; 3]>,
+}
+
+fn view(dpi: f32, zoom: f32) -> View {
+    let scale = dpi * zoom;
+    let size = (14.0 * scale).round() as u32;
+    let icon = |bytes: &[u8]| crate::notify::load_icon(bytes, size);
+    let icons = [icon(include_bytes!("icono-anterior.png")), icon(include_bytes!("icono-pausa.png")), icon(include_bytes!("icono-siguiente.png"))];
+    View { layout: layout(scale), scale, icons: Rc::new(icons) }
 }
 
 fn layout(scale: f32) -> Layout {
@@ -148,6 +182,7 @@ fn layout(scale: f32) -> Layout {
         line: rect(16.0, 72.0, WIDTH - 32.0, 68.0),
         next: rect(16.0, 144.0, WIDTH - 32.0, 22.0),
         bar: rect(16.0, 174.0, WIDTH - 32.0, 4.0),
+        grip: rect(WIDTH - GRIP, HEIGHT - GRIP, GRIP, GRIP),
     }
 }
 
@@ -406,6 +441,9 @@ extern "system" {
     fn GetCursorPos(point: *mut Point) -> i32;
     fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
     fn GetAsyncKeyState(key: i32) -> i16;
+    fn GetForegroundWindow() -> *mut c_void;
+    fn GetClassNameW(hwnd: *mut c_void, name: *mut u16, max: i32) -> i32;
+    fn SetCursor(cursor: *mut c_void) -> *mut c_void;
     fn SetCapture(hwnd: *mut c_void) -> *mut c_void;
     fn ReleaseCapture() -> i32;
     fn LoadCursorW(instance: *mut c_void, name: *const u16) -> *mut c_void;
@@ -545,18 +583,20 @@ unsafe fn write(dc: *mut c_void, face: u8, size: f32, value: &str, mut rect: Rec
     DeleteObject(handle);
 }
 
-// la línea que se canta: tan grande como quepa en dos renglones, centrada en alto
-unsafe fn write_line(dc: *mut c_void, face: u8, scale: f32, value: &str, area: Rect) {
+// la línea que se canta: del tamaño elegido en Ajustes, o más chica si no cabe en dos renglones, centrada en alto
+unsafe fn write_line(dc: *mut c_void, face: u8, scale: f32, text_size: f32, value: &str, area: Rect) {
     let room = area.bottom - area.top;
     let text = wide(value);
-    for (step, size) in [27.0, 23.0, 19.0, 15.0].into_iter().enumerate() {
+    let mut size = 27.0 * text_size;
+    loop {
         let handle = font(face, size * scale * size_factor(face));
         let old = SelectObject(dc, handle);
         let mut needed = area;
         DrawTextW(dc, text.as_ptr(), -1, &mut needed, CENTER | WRAP | PLAIN | MEASURE);
         let height = needed.bottom - needed.top;
         let fits = height <= room;
-        if fits || step == 3 {
+        let smallest = size <= 12.0;
+        if fits || smallest {
             SetBkMode(dc, 1);
             SetTextColor(dc, 0x00FF_FFFF);
             let top = area.top + (room - height.min(room)) / 2;
@@ -565,9 +605,10 @@ unsafe fn write_line(dc: *mut c_void, face: u8, scale: f32, value: &str, area: R
         }
         SelectObject(dc, old);
         DeleteObject(handle);
-        if fits {
+        if fits || smallest {
             break;
         }
+        size *= 0.87;
     }
 }
 
@@ -587,12 +628,18 @@ fn lines_at(song: &Song, now: f64) -> (&str, &str) {
 }
 
 struct State {
-    layout: Layout,
-    scale: f32,
-    // los iconos de anterior, pausa y siguiente, ya al tamaño
-    icons: [Option<Vec<u8>>; 3],
-    // la carátula de la canción, cuando termina de bajar
+    // las medidas del tamaño actual, la escala de la pantalla y cuánto se agrandó la tarjeta
+    view: RefCell<View>,
+    dpi: f32,
+    zoom: Cell<f32>,
+    // mientras se cambia el tamaño: lo que falta entre el borde derecho y el cursor al agarrar la esquina
+    sizing: Cell<Option<i32>>,
+    // la carátula de la canción, cuando termina de bajar, y ajustada al tamaño de ahora
     cover: Arc<Mutex<Option<Cover>>>,
+    scaled: RefCell<Option<Scaled>>,
+    // en el modo escritorio: si el escritorio es lo que está al frente, y si el modo estaba encendido
+    raised: Cell<Option<bool>>,
+    desktop_only: Cell<bool>,
     wanted: RefCell<String>,
     // el fondo ya armado y para qué carátula y opacidad
     back: RefCell<(String, f32, Vec<u32>)>,
@@ -622,32 +669,43 @@ fn now_playing() -> (f64, f64, f64, bool) {
     (position, position + c.offset, c.duration, c.playing)
 }
 
-// baja la carátula aparte y la deja lista en sus dos tamaños: la miniatura y el fondo
-fn fetch_cover(url: String, slot: Arc<Mutex<Option<Cover>>>, thumb: u32, width: u32, height: u32) {
+// baja la carátula aparte; ajustarla al tamaño de la tarjeta se hace al dibujar
+fn fetch_cover(url: String, slot: Arc<Mutex<Option<Cover>>>) {
     let _ = std::thread::Builder::new().name("swifttube-overlay-art".into()).spawn(move || {
         let Some(picture) = crate::notify::cover_bytes(&url).and_then(|b| image::load_from_memory(&b).ok()) else { return };
         let filter = image::imageops::FilterType::Triangle;
-        let small = picture.resize_to_fill(thumb, thumb, filter).to_rgba8().into_raw();
-        let large = picture.resize_to_fill(width, height, filter).to_rgb8().into_raw();
         let cells: Vec<Rgb> = picture.resize_to_fill(4, 4, filter).to_rgb8().into_raw().chunks_exact(3).map(|p| [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0]).collect();
         if let Ok(mut slot) = slot.lock() {
-            *slot = Some(Cover { url, thumb: small, back: large, tones: palette(&cells) });
+            *slot = Some(Cover { url, picture: Arc::new(picture), tones: palette(&cells) });
         }
     });
+}
+
+// la carátula al tamaño que tiene ahora la tarjeta; solo se rehace si cambió la carátula o el tamaño
+fn fit_cover(state: &State, l: &Layout, cover: &Cover) {
+    let mut scaled = state.scaled.borrow_mut();
+    if scaled.as_ref().is_some_and(|s| s.url == cover.url && s.width == l.width) {
+        return;
+    }
+    let filter = image::imageops::FilterType::Triangle;
+    let side = ((l.thumb.right - l.thumb.left) as u32).max(1);
+    let thumb = cover.picture.resize_to_fill(side, side, filter).to_rgba8().into_raw();
+    let back = cover.picture.resize_to_fill((l.width as u32).max(1), (l.height as u32).max(1), filter).to_rgb8().into_raw();
+    *scaled = Some(Scaled { url: cover.url.clone(), width: l.width, thumb, back });
 }
 
 // arma la tarjeta y se la entrega a windows, solo si algo cambió
 unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     let Some(song) = SONG.lock().ok().and_then(|s| s.clone()) else { return };
-    let l = &state.layout;
+    let view = state.view.borrow();
+    let l = &view.layout;
     let (position, sung, duration, playing) = now_playing();
     let (line, next) = lines_at(&song, sung);
 
     if *state.wanted.borrow() != song.cover {
         *state.wanted.borrow_mut() = song.cover.clone();
         if !song.cover.is_empty() {
-            let side = (l.thumb.right - l.thumb.left) as u32;
-            fetch_cover(song.cover.clone(), state.cover.clone(), side, l.width as u32, l.height as u32);
+            fetch_cover(song.cover.clone(), state.cover.clone());
         }
     }
     // la línea nueva entra con un fundido corto
@@ -658,13 +716,18 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     let fade = (state.changed.get().elapsed().as_secs_f32() / 0.22).min(1.0);
 
     let cover = state.cover.lock().ok().and_then(|c| c.clone()).filter(|c| c.url == song.cover);
-    let ready = cover.as_ref().map_or(String::new(), |c| c.url.clone());
+    if let Some(c) = &cover {
+        fit_cover(state, l, c);
+    }
+    let scaled = state.scaled.borrow();
+    let art = scaled.as_ref().filter(|s| cover.as_ref().is_some_and(|c| c.url == s.url) && s.width == l.width);
+    let ready = art.map_or(String::new(), |s| s.url.clone());
     let neon = neon_tones(config.neon, cover.as_ref().map(|c| c.tones));
     let part = if duration > 0.0 { (position / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
     let filled = ((l.bar.right - l.bar.left) as f32 * part).round() as i32;
     let look = format!(
-        "{}|{}|{line}|{next}|{ready}|{filled}|{playing}|{fade:.2}|{}|{}|{:?}|{:?}",
-        song.title, song.artist, config.back, config.ink, config.face, config.neon
+        "{}|{}|{line}|{next}|{ready}|{filled}|{playing}|{fade:.2}|{}|{}|{:?}|{:?}|{}|{}",
+        song.title, song.artist, config.back, config.ink, config.face, config.neon, l.width, config.text_size
     );
     if *state.drawn.borrow() == look {
         return;
@@ -674,12 +737,12 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     {
         let mut back = state.back.borrow_mut();
         if back.0 != ready || back.1 != config.back || back.2.is_empty() {
-            *back = (ready.clone(), config.back, background(l, cover.as_ref().map(|c| c.back.as_slice()), state.scale, config.back));
+            *back = (ready.clone(), config.back, background(l, art.map(|s| s.back.as_slice()), view.scale, config.back));
         }
     }
     let mut canvas = state.back.borrow().2.clone();
     let width = l.width;
-    let scale = state.scale;
+    let scale = view.scale;
 
     let Some(mut pen) = Surface::new(l.width, l.height) else { return };
     // el título, el artista y la línea que viene, con la letra del sistema salvo la que viene
@@ -687,16 +750,18 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     let header = pen.take_mask();
     ink(&mut canvas, width, &header, scale, None, WHITE, config.ink);
     write(pen.dc, 0, 13.0 * scale, &song.artist, l.artist, ONE_LINE | MIDDLE | ELLIPSIS);
-    write(pen.dc, config.face, 16.0 * scale * size_factor(config.face), next, l.next, CENTER | ONE_LINE | MIDDLE | ELLIPSIS);
+    // la que sigue crece un poco con el tamaño elegido, pero la caja es de un solo renglón
+    let next_size = (16.0 * config.text_size).clamp(12.0, 19.0);
+    write(pen.dc, config.face, next_size * scale * size_factor(config.face), next, l.next, CENTER | ONE_LINE | MIDDLE | ELLIPSIS);
     let soft = pen.take_mask();
     ink(&mut canvas, width, &soft, scale, None, WHITE, config.ink * 0.62);
 
-    write_line(pen.dc, config.face, scale, line, l.line);
+    write_line(pen.dc, config.face, scale, config.text_size, line, l.line);
     let words = pen.take_mask();
     ink(&mut canvas, width, &words, scale, neon, WHITE, config.ink * (0.25 + 0.75 * fade));
 
     let round = 10.0 * scale;
-    match &cover {
+    match art {
         Some(c) => paste(&mut canvas, width, l.thumb, &c.thumb, round, config.ink),
         None => fill(&mut canvas, width, l.thumb, round, WHITE, 0.12 * config.ink),
     }
@@ -704,7 +769,7 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
         fill(&mut canvas, width, b, (b.right - b.left) as f32 / 2.0, WHITE, 0.14 * config.ink);
         if i == 1 && !playing {
             play_icon(&mut canvas, width, b, config.ink);
-        } else if let Some(icon) = &state.icons[i] {
+        } else if let Some(icon) = &view.icons[i] {
             let size = (14.0 * scale).round() as i32;
             let (left, top) = ((b.left + b.right - size) / 2, (b.top + b.bottom - size) / 2);
             paste(&mut canvas, width, Rect { left, top, right: left + size, bottom: top + size }, icon, 0.0, config.ink);
@@ -715,6 +780,14 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     if filled > 0 {
         let lit = neon.map_or(WHITE, |tones| tones[0]);
         fill(&mut canvas, width, Rect { right: l.bar.left + filled, ..l.bar }, thick, lit, 0.95 * config.ink);
+    }
+    // la esquina para cambiar el tamaño, seis puntitos en triángulo
+    let dot = (2.0 * scale).round().max(2.0) as i32;
+    let step = (4.0 * scale).round().max(3.0) as i32;
+    let inset = (9.0 * scale).round() as i32;
+    for (i, j) in [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2)] {
+        let (right, bottom) = (l.width - inset - i * step, l.height - inset - j * step);
+        fill(&mut canvas, width, Rect { left: right - dot, top: bottom - dot, right, bottom }, dot as f32 / 2.0, WHITE, 0.4 * config.ink);
     }
 
     pen.pixels().copy_from_slice(&canvas);
@@ -729,16 +802,59 @@ fn position_file() -> std::path::PathBuf {
     mochy_core::profiles::base_dir().join("overlay.txt")
 }
 
-fn saved() -> Option<(i32, i32)> {
+// dónde se dejó la tarjeta y qué tan grande; los archivos viejos no traen el tamaño
+fn saved() -> Option<(i32, i32, f32)> {
     let text = std::fs::read_to_string(position_file()).ok()?;
     let mut parts = text.split_whitespace();
-    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+    let (x, y) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    let zoom = parts.next().and_then(|z| z.parse().ok()).unwrap_or(1.0);
+    Some((x, y, zoom))
 }
 
-unsafe fn save(hwnd: *mut c_void) {
+unsafe fn save(hwnd: *mut c_void, zoom: f32) {
     let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
     if GetWindowRect(hwnd, &mut rect) != 0 {
-        let _ = std::fs::write(position_file(), format!("{} {}", rect.left, rect.top));
+        let _ = std::fs::write(position_file(), format!("{} {} {zoom:.2}", rect.left, rect.top));
+    }
+}
+
+// lo más grande que puede ser la tarjeta: el tope, o el ancho del escritorio si es menor
+unsafe fn max_zoom(dpi: f32) -> f32 {
+    let area = work_area();
+    let room = (area.right - area.left) as f32 / (WIDTH * dpi);
+    MAX_ZOOM.min(room).max(MIN_ZOOM)
+}
+
+// cambia el tamaño de la tarjeta dejando fija su esquina de arriba a la izquierda
+unsafe fn set_zoom(hwnd: *mut c_void, state: &State, zoom: f32) {
+    let zoom = ((zoom.clamp(MIN_ZOOM, max_zoom(state.dpi)) * 100.0).round()) / 100.0;
+    if (zoom - state.zoom.get()).abs() < 0.005 {
+        return;
+    }
+    state.zoom.set(zoom);
+    let fresh = view(state.dpi, zoom);
+    SetWindowPos(hwnd, 0, 0, 0, fresh.layout.width, fresh.layout.height, 0x0002 | 0x0004 | 0x0010);
+    *state.view.borrow_mut() = fresh;
+    // el fondo y lo dibujado eran de otro tamaño
+    state.back.borrow_mut().2.clear();
+    state.drawn.borrow_mut().clear();
+}
+
+// arrastrando la esquina: el ancho sigue al cursor, con los límites
+unsafe fn resize_to_cursor(hwnd: *mut c_void, state: &State, offset: i32) {
+    let mut point = Point { x: 0, y: 0 };
+    let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+    if GetCursorPos(&mut point) == 0 || GetWindowRect(hwnd, &mut rect) == 0 {
+        return;
+    }
+    let wanted = (point.x + offset - rect.left) as f32;
+    set_zoom(hwnd, state, wanted / (WIDTH * state.dpi));
+}
+
+unsafe fn end_sizing(hwnd: *mut c_void, state: &State) {
+    if state.sizing.take().is_some() {
+        ReleaseCapture();
+        save(hwnd, state.zoom.get());
     }
 }
 
@@ -769,6 +885,32 @@ unsafe fn keep_on_top(hwnd: *mut c_void) {
     SetWindowPos(hwnd, after, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
 }
 
+// en el modo escritorio las ventanas lo tapan, pero al mostrar el escritorio tiene que seguir viéndose
+unsafe fn arrange(hwnd: *mut c_void, state: &State) {
+    let front = GetForegroundWindow();
+    if front == hwnd {
+        return;
+    }
+    let mut name = [0u16; 64];
+    let length = GetClassNameW(front, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
+    let class = String::from_utf16_lossy(&name[..length.min(name.len())]);
+    // la barra de tareas no cambia nada
+    if class == "Shell_TrayWnd" && state.raised.get().is_some() {
+        return;
+    }
+    let desktop = class == "Progman" || class == "WorkerW";
+    if state.raised.get() == Some(desktop) {
+        return;
+    }
+    state.raised.set(Some(desktop));
+    if desktop {
+        keep_on_top(hwnd);
+    } else {
+        SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+    }
+}
+
 unsafe fn button_down() -> bool {
     // 23: los botones del ratón están intercambiados
     let key = if GetSystemMetrics(23) != 0 { 0x02 } else { 0x01 };
@@ -785,7 +927,7 @@ unsafe fn follow(hwnd: *mut c_void, grab: (i32, i32)) {
 unsafe fn drop_card(hwnd: *mut c_void, state: &State) {
     if state.grab.take().is_some() {
         ReleaseCapture();
-        save(hwnd);
+        save(hwnd, state.zoom.get());
     }
 }
 
@@ -800,6 +942,8 @@ unsafe fn menu(hwnd: *mut c_void, state: &State) {
     AppendMenuW(menu, 0, 1, lock.as_ptr());
     let hide = wide("Ocultar overlay");
     AppendMenuW(menu, 0, 2, hide.as_ptr());
+    let original = wide("Tamaño original");
+    AppendMenuW(menu, 0, 3, original.as_ptr());
     let mut point = Point { x: 0, y: 0 };
     GetCursorPos(&mut point);
     // sin esto el menú no se cierra al pulsar fuera
@@ -821,13 +965,18 @@ unsafe fn menu(hwnd: *mut c_void, state: &State) {
             push(MediaKey::OverlayLock(!config.locked));
         }
         2 => push(MediaKey::OverlayClose),
+        3 => {
+            set_zoom(hwnd, state, 1.0);
+            save(hwnd, state.zoom.get());
+        }
         _ => {}
     }
 }
 
 // lo que hace un clic en un botón o en la barra
 unsafe fn click(state: &State, x: i32, y: i32) {
-    let l = &state.layout;
+    let l = state.view.borrow().layout;
+    let l = &l;
     for (key, rect) in [MediaKey::Previous, MediaKey::PlayPause, MediaKey::Next].into_iter().zip(l.buttons) {
         if rect.has(x, y) {
             push(key);
@@ -847,6 +996,7 @@ fn on_bar(l: &Layout, x: i32, y: i32) -> bool {
 
 unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usize, lparam: isize) -> isize {
     const WM_DESTROY: u32 = 0x0002;
+    const WM_SETCURSOR: u32 = 0x0020;
     const WM_MOUSEACTIVATE: u32 = 0x0021;
     const WM_TIMER: u32 = 0x0113;
     const WM_MOUSEMOVE: u32 = 0x0200;
@@ -856,6 +1006,23 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
     match message {
         // pulsar no le quita el foco a lo que estés haciendo
         WM_MOUSEACTIVATE => return 3,
+        // sobre la esquina del tamaño, y mientras se arrastra, el cursor es el de cambiar tamaño en diagonal
+        WM_SETCURSOR => {
+            let mut over_grip = false;
+            if (lparam & 0xFFFF) == 1 {
+                let mut point = Point { x: 0, y: 0 };
+                let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+                if GetCursorPos(&mut point) != 0 && GetWindowRect(hwnd, &mut rect) != 0 {
+                    over_grip = STATE.with(|s| s.get().is_some_and(|state| state.sizing.get().is_some() || state.view.borrow().layout.grip.has(point.x - rect.left, point.y - rect.top)));
+                }
+            }
+            if over_grip {
+                // 32642 es la flecha doble en diagonal
+                SetCursor(LoadCursorW(std::ptr::null_mut(), 32642 as *const u16));
+                return 1;
+            }
+            return DefWindowProcW(hwnd, message, wparam, lparam);
+        }
         WM_DESTROY => {
             PostQuitMessage(0);
             return 0;
@@ -880,22 +1047,53 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
                         drop_card(hwnd, state);
                     }
                 }
+                if let Some(offset) = state.sizing.get() {
+                    if button_down() {
+                        resize_to_cursor(hwnd, state, offset);
+                    } else {
+                        end_sizing(hwnd, state);
+                    }
+                }
                 let which = PLACE.swap(0, Ordering::SeqCst);
                 if which != 0 && !config.locked {
-                    let (x, y) = spot(which, state.layout.width, state.layout.height);
+                    let (width, height) = {
+                        let v = state.view.borrow();
+                        (v.layout.width, v.layout.height)
+                    };
+                    let (x, y) = spot(which, width, height);
                     SetWindowPos(hwnd, 0, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010);
-                    save(hwnd);
+                    save(hwnd, state.zoom.get());
                 }
                 draw(hwnd, state, config);
                 let ticks = state.ticks.get().wrapping_add(1);
                 state.ticks.set(ticks);
-                if ticks % 20 == 0 && !state.menu_open.get() {
+                let changed = state.desktop_only.replace(config.desktop_only) != config.desktop_only;
+                if config.desktop_only {
+                    if changed {
+                        state.raised.set(None);
+                    }
+                    if (changed || ticks % 6 == 0) && !state.menu_open.get() {
+                        arrange(hwnd, state);
+                    }
+                } else if (changed || ticks % 20 == 0) && !state.menu_open.get() {
+                    state.raised.set(None);
                     keep_on_top(hwnd);
                 }
             }
             WM_LBUTTONDOWN => {
-                let l = &state.layout;
+                let l = state.view.borrow().layout;
+                let l = &l;
                 let locked = config().is_some_and(|c| c.locked);
+                // la esquina de abajo a la derecha cambia el tamaño, aunque la posición esté bloqueada
+                if l.grip.has(x, y) {
+                    let mut point = Point { x: 0, y: 0 };
+                    let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+                    if GetCursorPos(&mut point) != 0 && GetWindowRect(hwnd, &mut rect) != 0 {
+                        state.sizing.set(Some(rect.right - point.x));
+                        SetCapture(hwnd);
+                    }
+                    return;
+                }
                 // desde cualquier sitio que no sea un botón ni la barra se arrastra
                 if !locked && !l.buttons.iter().any(|b| b.has(x, y)) && !on_bar(l, x, y) {
                     let mut point = Point { x: 0, y: 0 };
@@ -907,12 +1105,16 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
                 }
             }
             WM_MOUSEMOVE => {
-                if let Some(grab) = state.grab.get() {
+                if let Some(offset) = state.sizing.get() {
+                    resize_to_cursor(hwnd, state, offset);
+                } else if let Some(grab) = state.grab.get() {
                     follow(hwnd, grab);
                 }
             }
             WM_LBUTTONUP => {
-                if state.grab.get().is_some() {
+                if state.sizing.get().is_some() {
+                    end_sizing(hwnd, state);
+                } else if state.grab.get().is_some() {
                     drop_card(hwnd, state);
                 } else {
                     click(state, x, y);
@@ -927,18 +1129,24 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
 
 fn run() {
     register_fonts();
-    let scale = (unsafe { GetDpiForSystem() } as f32 / 96.0).clamp(1.0, 4.0);
-    let l = layout(scale);
-    let (width, height) = (l.width, l.height);
-    let size = (14.0 * scale).round() as u32;
-    let icon = |bytes: &[u8]| crate::notify::load_icon(bytes, size);
-    let icons = [icon(include_bytes!("icono-anterior.png")), icon(include_bytes!("icono-pausa.png")), icon(include_bytes!("icono-siguiente.png"))];
+    let dpi = (unsafe { GetDpiForSystem() } as f32 / 96.0).clamp(1.0, 4.0);
+    // el tamaño de la última vez, dentro de los límites de ahora
+    let (spot_saved, zoom) = match saved() {
+        Some((x, y, zoom)) => (Some((x, y)), ((zoom.clamp(MIN_ZOOM, unsafe { max_zoom(dpi) }) * 100.0).round()) / 100.0),
+        None => (None, 1.0),
+    };
+    let first = view(dpi, zoom);
+    let (width, height) = (first.layout.width, first.layout.height);
     STATE.with(|s| {
         let _ = s.set(State {
-            layout: l,
-            scale,
-            icons,
+            view: RefCell::new(first),
+            dpi,
+            zoom: Cell::new(zoom),
+            sizing: Cell::new(None),
             cover: Arc::new(Mutex::new(None)),
+            scaled: RefCell::new(None),
+            raised: Cell::new(None),
+            desktop_only: Cell::new(false),
             wanted: RefCell::new(String::new()),
             back: RefCell::new((String::new(), 0.0, Vec::new())),
             drawn: RefCell::new(String::new()),
@@ -970,7 +1178,7 @@ fn run() {
         RegisterClassW(&class);
 
         // donde se dejó la última vez; si no, abajo en el centro. Que no quede fuera de las pantallas
-        let (mut x, mut y) = saved().unwrap_or_else(|| spot(3, width, height));
+        let (mut x, mut y) = spot_saved.unwrap_or_else(|| spot(3, width, height));
         let (left, top) = (GetSystemMetrics(76), GetSystemMetrics(77));
         x = x.min(left + GetSystemMetrics(78) - width).max(left);
         y = y.min(top + GetSystemMetrics(79) - height).max(top);

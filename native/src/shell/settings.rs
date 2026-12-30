@@ -7,7 +7,7 @@ use super::settings_prefs::{
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
     notifications_enabled, notifications_fullscreen_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, volume_vertical, wave_bar_enabled,
     yt_video_enabled, rounded_popup_enabled, Category, EQ_LABELS, EQ_PRESETS,
-    overlay_enabled, overlay_locked, overlay_text_transparency, overlay_transparency,
+    overlay_desktop_only, overlay_enabled, overlay_locked, overlay_text_size, overlay_text_transparency, overlay_transparency,
 };
 use super::transition_picture;
 use super::Shell;
@@ -1232,6 +1232,13 @@ fn render_overlay<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a
         set_pref(&mut shell.settings, &["overlay", "enabled"], json!(!on));
         *dirty = true;
     }
+    let desktop = overlay_desktop_only(&shell.settings);
+    let desktop_note = ("Las ventanas lo tapan y se ve al mostrar el escritorio. Apagado, queda encima de todo", TEXT_SECONDARY);
+    let (r_desk, f_desk) = toggle_row_note(ui, id("ov-desk"), Some("home"), "Solo en el escritorio", desktop_note, desktop);
+    if f_desk {
+        set_pref(&mut shell.settings, &["overlay", "desktopOnly"], json!(!desktop));
+        *dirty = true;
+    }
     let lock_note = ("Arrástralo para moverlo. Bloqueado queda fijo (también con clic derecho sobre él)", TEXT_SECONDARY);
     let (r_lock, f_lock) = toggle_row_note(ui, id("ov-lock"), Some("pointer"), "Bloquear posición", lock_note, locked);
     if f_lock {
@@ -1262,12 +1269,22 @@ fn render_overlay<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a
         *dirty = true;
     }
 
+    let size = overlay_text_size(&shell.settings);
+    let (r_size, size_changed) = slider_row(ui, id("ov-size"), "Tamaño de las letras", format!("{}%", size.round() as i32), size, 70.0, 160.0, 5.0);
+    if let Some(value) = size_changed {
+        set_pref(&mut shell.settings, &["overlay", "textSize"], json!(value));
+        *dirty = true;
+    }
+
     col()
         .w_full()
         .child(page_title("Overlay de letras"))
-        .child(card_group().child(r_on).child(row_divider()).child(r_lock).child_if(!locked, row_divider).child_if(!locked, || places))
+        .child(card_group().child(r_on).child(row_divider()).child(r_lock).child(row_divider()).child(r_desk).child_if(!locked, row_divider).child_if(!locked, || places))
+        .child(section_title("Para agrandarlo o encogerlo, arrastra su esquina de abajo a la derecha"))
         .child(section_title("Transparencia"))
         .child(card_group().child(r_back).child(row_divider()).child(r_letters))
+        .child(section_title("Letras"))
+        .child(card_group().child(r_size))
         .child_if(!cfg!(windows), || section_title("El overlay solo está disponible en Windows"))
 }
 

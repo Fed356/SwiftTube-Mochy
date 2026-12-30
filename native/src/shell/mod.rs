@@ -748,6 +748,8 @@ impl Shell {
             ink: 1.0 - settings_prefs::overlay_text_transparency(&self.settings) / 100.0,
             face: lyrics::face(),
             neon: lyrics::neon_mode(&self.settings),
+            desktop_only: settings_prefs::overlay_desktop_only(&self.settings),
+            text_size: settings_prefs::overlay_text_size(&self.settings) / 100.0,
         }));
     }
 
