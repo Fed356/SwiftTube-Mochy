@@ -8,6 +8,8 @@ pub(crate) struct Config {
     pub locked: bool,
     pub face: u8,
     pub neon: u8,
+    // ilumina palabra por palabra en vez de la línea entera
+    pub words: bool,
 }
 
 static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
@@ -90,7 +92,7 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     let Some(song) = SONG.lock().ok().and_then(|s| s.clone()) else { return };
     let scale = state.dpi * state.zoom.get();
     let l = state.layout();
-    let (_, sung, _, _) = now_playing();
+    let (_, sung, duration, _) = now_playing();
     let (line, next) = lines_at(&song, sung);
 
     if *state.wanted.borrow() != song.cover {
@@ -105,7 +107,13 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     }
     let fade = (state.changed.get().elapsed().as_secs_f32() / 0.22).min(1.0);
     let tones = state.cover.lock().ok().and_then(|c| c.as_ref().filter(|c| c.url == song.cover).map(|c| c.tones));
-    let look = format!("{line}|{next}|{fade:.2}|{}|{}|{}|{}|{tones:?}", config.locked, config.face, config.neon, l.width);
+    // al terminar de leerse toda la letra solo quedan los fuegos artificiales
+    let party = song.lines.last().map(|last| {
+        let end = if duration > 10.0 { last.1.min(duration - 4.0).max(last.0 + 1.0) } else { last.1 };
+        (sung - end) as f32
+    }).filter(|since| *since > 0.0);
+    let part = if config.words { words_sung(&song, sung) } else { None };
+    let look = format!("{line}|{next}|{fade:.2}|{}|{}|{}|{}|{tones:?}|{part:?}|{party:?}|{}", config.locked, config.face, config.neon, l.width, config.words);
     if *state.drawn.borrow() == look {
         return;
     }
@@ -120,12 +128,21 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
         fill(&mut canvas, width, whole, RADIUS * scale, [0.0; 3], 0.28);
     }
 
+    if let Some(since) = party {
+        if since < 7.0 {
+            fireworks(&mut canvas, width, l.height, since, scale);
+        }
+    } else {
     write(pen.dc, config.face, 21.0 * scale * size_factor(config.face), next, l.next, CENTER | ONE_LINE | MIDDLE | ELLIPSIS);
     let soft = pen.take_mask();
     ink(&mut canvas, width, &soft, scale, None, WHITE, 0.62);
     write_line(pen.dc, config.face, scale, 1.5, line, l.line);
-    let words = pen.take_mask();
+    let mut words = pen.take_mask();
+    if let Some(part) = part {
+        dim_unsung(&mut words, l.width as usize, part, scale);
+    }
     ink(&mut canvas, width, &words, scale, neon_tones(config.neon, tones), WHITE, 0.25 + 0.75 * fade);
+    }
 
     if !config.locked {
         let dot = (2.0 * scale).round().max(2.0) as i32;
@@ -142,6 +159,91 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     let origin = Point { x: 0, y: 0 };
     let blend = Blend { op: 0, flags: 0, alpha: 255, format: 1 };
     UpdateLayeredWindow(hwnd, std::ptr::null_mut(), std::ptr::null(), &size, pen.dc, &origin, 0, &blend, 2);
+}
+
+// qué parte de las letras de la línea ya se cantó, contando por palabras enteras según lo que dura
+fn words_sung(song: &Song, now: f64) -> Option<f32> {
+    let (start, end, text) = &song.lines[song.lines.partition_point(|l| l.0 <= now).checked_sub(1)?];
+    if now > *end {
+        return Some(1.0);
+    }
+    let total: usize = text.split_whitespace().map(|w| w.chars().count()).sum();
+    // se canta algo antes de que termine la línea
+    let gone = (now - start) / ((end - start) * 0.85).max(0.1) * total as f64;
+    let mut done = 0;
+    for word in text.split_whitespace() {
+        let before = done;
+        done += word.chars().count();
+        if before as f64 >= gone {
+            return Some(before as f32 / total.max(1) as f32);
+        }
+    }
+    Some(1.0)
+}
+
+// atenúa en el dibujo de la letra lo que todavía no se canta, renglón por renglón
+fn dim_unsung<T>(mask: &mut [T], width: usize, part: f32, scale: f32)
+where
+    T: Copy + Default + PartialEq + Into<u32> + TryFrom<u32>,
+{
+    let inked = |v: T| v != T::default();
+    let mut rows: Vec<(usize, usize)> = Vec::new();
+    for (y, line) in mask.chunks(width).enumerate() {
+        if line.iter().any(|v| inked(*v)) {
+            match rows.last_mut() {
+                Some(row) if y - row.1 <= (4.0 * scale) as usize => row.1 = y,
+                _ => rows.push((y, y)),
+            }
+        }
+    }
+    let used = |mask: &[T], row: (usize, usize), x: usize| (row.0..=row.1).any(|y| inked(mask[y * width + x]));
+    let spans: Vec<(usize, usize)> = rows.iter().map(|&row| {
+        let first = (0..width).find(|&x| used(mask, row, x)).unwrap_or(0);
+        let last = (0..width).rev().find(|&x| used(mask, row, x)).unwrap_or(0);
+        (first, last + 1)
+    }).collect();
+    let mut left = spans.iter().map(|s| s.1 - s.0).sum::<usize>() as f32 * part;
+    for (&row, &(first, last)) in rows.iter().zip(&spans) {
+        let mut cut = first + (left.max(0.0) as usize).min(last - first);
+        left -= (last - first) as f32;
+        // el corte se acomoda en el hueco más cercano, para no partir una letra
+        if part > 0.0 && part < 1.0 && cut > first && cut < last {
+            let near = (24.0 * scale) as usize;
+            if let Some(gap) = (first..last).filter(|&x| x.abs_diff(cut) <= near && !used(mask, row, x)).min_by_key(|&x| x.abs_diff(cut)) {
+                cut = gap;
+            }
+        }
+        for y in row.0..=row.1 {
+            for x in cut..last {
+                let v: u32 = mask[y * width + x].into();
+                mask[y * width + x] = T::try_from(v * 2 / 5).unwrap_or_default();
+            }
+        }
+    }
+}
+
+// varios estallidos de colores, uno detrás de otro
+fn fireworks(canvas: &mut [u32], width: i32, height: i32, since: f32, scale: f32) {
+    const COLORS: [Rgb; 5] = [[1.0, 0.35, 0.55], [0.3, 0.95, 1.0], [1.0, 0.85, 0.25], [0.6, 1.0, 0.4], [0.75, 0.55, 1.0]];
+    for burst in 0..9 {
+        let life = (since - burst as f32 * 0.6) / 1.4;
+        if !(0.0..1.0).contains(&life) {
+            continue;
+        }
+        let x = width as f32 * (0.12 + 0.76 * ((burst * 37 % 100) as f32 / 100.0));
+        let y = height as f32 * (0.3 + 0.35 * ((burst * 53 % 100) as f32 / 100.0));
+        let reach = height as f32 * 0.42 * (1.0 - (1.0 - life).powi(3));
+        for spark in 0..28 {
+            let angle = spark as f32 / 28.0 * std::f32::consts::TAU;
+            let far = reach * if spark % 2 == 0 { 1.0 } else { 0.65 };
+            let (px, py) = (x + angle.cos() * far, y + angle.sin() * far + life * life * 18.0 * scale);
+            let r = (2.4 * scale * (1.0 - life * 0.6)).max(1.0);
+            let dot = Rect { left: (px - r) as i32, top: (py - r) as i32, right: (px + r) as i32 + 1, bottom: (py + r) as i32 + 1 };
+            if dot.left >= 0 && dot.top >= 0 && dot.right <= width && dot.bottom <= height {
+                fill(canvas, width, dot, r, COLORS[burst % 5], 1.0 - life * life);
+            }
+        }
+    }
 }
 
 fn position_file() -> std::path::PathBuf {

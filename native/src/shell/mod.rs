@@ -755,6 +755,7 @@ impl Shell {
                 locked: settings_prefs::desktop_lyrics_locked(&self.settings),
                 face: lyrics::face(),
                 neon: lyrics::neon_mode(&self.settings),
+                words: settings_prefs::pref_str(&self.settings, &["lyricsStyle", "mode"], "linea") == "palabra",
             }));
         }
         if !card {

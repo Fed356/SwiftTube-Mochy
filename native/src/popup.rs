@@ -1164,9 +1164,9 @@ fn run(id: u64, title: String, subtitle: String, cover: Option<PathBuf>, simple:
                     present(hwnd, state);
                 }
             });
-            // el libro además se abre al llegar
+            // cada animación elegida llega igual que se va, pero al revés
             STATE.with(|s| {
-                if let Some(state) = s.get().filter(|state| state.kind == Some(Kind::Book)) {
+                if let Some(state) = s.get().filter(|state| state.kind.is_some()) {
                     animate(hwnd, state, state.kind, true);
                 }
             });

@@ -8,6 +8,7 @@ pub(crate) enum Kind {
     Slide,
     Spiral,
     Quake,
+    Fish,
 }
 
 impl Kind {
@@ -18,6 +19,7 @@ impl Kind {
             2 => Some(Kind::Slide),
             3 => Some(Kind::Spiral),
             4 => Some(Kind::Quake),
+            5 => Some(Kind::Fish),
             _ => None,
         }
     }
@@ -29,6 +31,7 @@ impl Kind {
             Kind::Slide => 0.55,
             Kind::Spiral => 1.2,
             Kind::Quake => 2.1,
+            Kind::Fish => 2.4,
         }
     }
 }
@@ -239,6 +242,66 @@ fn quake(s: &Scene, out: &mut [u32], t: f32) {
     }
 }
 
+// una línea gruesa con las puntas redondas; con los dos puntos iguales es un círculo
+fn stroke(s: &Scene, out: &mut [u32], a: (f32, f32), b: (f32, f32), radius: f32, color: u32, alpha: f32) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = (dx * dx + dy * dy).max(0.001);
+    let edge = |v: f32, most: i32| (v.max(0.0) as i32).min(most);
+    for y in edge(a.1.min(b.1) - radius - 1.0, s.out_height)..edge(a.1.max(b.1) + radius + 2.0, s.out_height) {
+        for x in edge(a.0.min(b.0) - radius - 1.0, s.out_width)..edge(a.0.max(b.0) + radius + 2.0, s.out_width) {
+            let (px, py) = (x as f32 + 0.5 - a.0, y as f32 + 0.5 - a.1);
+            let along = ((px * dx + py * dy) / length).clamp(0.0, 1.0);
+            let cover = (radius + 0.5 - (px - dx * along).hypot(py - dy * along)).clamp(0.0, 1.0);
+            if cover > 0.0 {
+                over(&mut out[(y * s.out_width + x) as usize], shade(color, 1.0, cover * alpha));
+            }
+        }
+    }
+}
+
+// un muñeco en un bote lanza la caña, engancha la ventanita y se la lleva; al entrar se ve al revés y la trae
+fn fish(s: &Scene, out: &mut [u32], t: f32) {
+    let (w, h, m, k) = (s.width as f32, s.height as f32, s.margin as f32, s.scale);
+    let cast = smooth(t / 0.3);
+    let pull = smooth((t - 0.35) / 0.55);
+    let boat = smooth(t / 0.08) * (1.0 - smooth((t - 0.9) / 0.1));
+    let (bx, by) = (m * 0.48, m + h * 0.9 + (t * 18.0).sin() * 3.0 * k);
+    let at = |x: f32, y: f32| (bx + x * k, by + y * k);
+    let tip = at(78.0, -112.0);
+
+    // la ventanita viaja hacia el bote y se encoge
+    let size = 1.0 - 0.9 * pull;
+    let from = (m + w / 2.0, m + h / 2.0);
+    let to = at(70.0, -20.0);
+    let centre = (from.0 + (to.0 - from.0) * pull, from.1 + (to.1 - from.1) * pull - (pull * std::f32::consts::PI).sin() * 60.0 * k);
+    let fade = 1.0 - smooth((t - 0.86) / 0.08);
+    let (left, top) = (centre.0 - w * size / 2.0, centre.1 - h * size / 2.0);
+    for py in (top.max(0.0) as i32)..((top + h * size + 1.0) as i32).min(s.out_height) {
+        for px in (left.max(0.0) as i32)..((left + w * size + 1.0) as i32).min(s.out_width) {
+            let value = sample(s, (px as f32 + 0.5 - left) / size - 0.5, (py as f32 + 0.5 - top) / size - 0.5);
+            over(&mut out[(py * s.out_width + px) as usize], shade(value, 1.0, fade));
+        }
+    }
+
+    // todo lleva un borde oscuro para verse sobre cualquier fondo
+    let hook = (tip.0 + (centre.0 - tip.0) * cast, tip.1 + (top - tip.1) * cast - (cast * std::f32::consts::PI).sin() * 50.0 * k);
+    for (extra, ink) in [(1.6, 0xFF10_0C14u32), (0.0, 0xFFFF_FFFFu32)] {
+        let mut line = |a, b, r: f32, color: u32| stroke(s, out, a, b, (r + extra) * k, if extra > 0.0 { ink } else { color }, boat);
+        line(tip, hook, 0.6, ink);
+        line(hook, hook, 3.0, ink);
+        line(at(6.0, -30.0), tip, 1.6, 0xFFD9_A066); // la caña
+        line(at(-20.0, -58.0), at(-20.0, -58.0), 9.0, ink); // cabeza
+        line(at(-20.0, -48.0), at(-18.0, -20.0), 2.4, ink); // cuerpo
+        line(at(-20.0, -40.0), at(8.0, -31.0), 2.2, ink); // brazos
+        line(at(-18.0, -20.0), at(2.0, -12.0), 2.2, ink); // pierna
+        line(at(-52.0, -10.0), at(42.0, -10.0), 4.0, 0xFFB5_6A36); // borde del bote
+        line(at(-40.0, 4.0), at(30.0, 4.0), 8.0, 0xFF8A_4B22); // casco
+        line(at(-52.0, -10.0), at(-40.0, 4.0), 5.0, 0xFF8A_4B22);
+        line(at(42.0, -10.0), at(30.0, 4.0), 5.0, 0xFF8A_4B22);
+        line(at(-68.0, 18.0), at(62.0, 18.0), 2.0, 0xFF5F_C8FF); // agua
+    }
+}
+
 // el fotograma en el momento `t`, de 0 (la ventanita entera) a 1 (ya no queda nada)
 pub(crate) fn frame(kind: Kind, out: &mut [u32], out_width: i32, shot: &[u32], width: i32, margin: i32, t: f32, scale: f32) {
     out.fill(0);
@@ -253,5 +316,6 @@ pub(crate) fn frame(kind: Kind, out: &mut [u32], out_width: i32, shot: &[u32], w
         Kind::Slide => slide(&s, out, t),
         Kind::Spiral => spiral(&s, out, t),
         Kind::Quake => quake(&s, out, t),
+        Kind::Fish => fish(&s, out, t),
     }
 }

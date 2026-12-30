@@ -1134,7 +1134,7 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
     }
     let style = notifications_animation_style(&shell.settings).to_string();
     let mut styles = row().gap(6.0).px(14.0).py(8.0);
-    for (i, (key, label)) in [("libro", "Libro"), ("deslizar", "Deslizar abajo"), ("espiral", "Espiral"), ("temblor", "Temblor y polvo")].into_iter().enumerate() {
+    for (i, (key, label)) in [("libro", "Libro"), ("deslizar", "Deslizar abajo"), ("espiral", "Espiral"), ("temblor", "Temblor y polvo"), ("pescar", "Pescador")].into_iter().enumerate() {
         let me = id_at("nt-style", i);
         if ui.clicked(me) {
             set_pref(&mut shell.settings, &["notifications", "animationStyle"], json!(key));
@@ -1240,6 +1240,14 @@ fn render_lyrics_style<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> 
         );
     }
     crate::shell::lyrics::apply_style(&shell.settings);
+    let words = pref_str(&shell.settings, &["lyricsStyle", "mode"], "linea") == "palabra";
+    let words_note = ("En el escritorio. Apagado, la letra va línea por línea", TEXT_SECONDARY);
+    let (r_words, flip_words) = toggle_row_note(ui, id("ly-words"), None, "Palabra por palabra", words_note, words);
+    if flip_words {
+        set_pref(&mut shell.settings, &["lyricsStyle", "mode"], serde_json::json!(if words { "linea" } else { "palabra" }));
+        *dirty = true;
+    }
+    group = group.child(row_divider()).child(r_words);
     let desk = desktop_lyrics_enabled(&shell.settings);
     let desk_note = ("Solo la letra, sobre el escritorio. Se pausa mientras estás en otra ventana", TEXT_SECONDARY);
     let (r_desk, flip_desk) = toggle_row_note(ui, id("ly-desk"), Some("home"), "Letra en el escritorio", desk_note, desk);
