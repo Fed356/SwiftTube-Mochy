@@ -166,20 +166,29 @@ pub(crate) fn wave<'a>(progress: f32, thick: f32, amp: f32, time: f32) -> El<'a>
         if amp <= 0.01 || w < 4.0 {
             return;
         }
-        // columnas de dos píxeles de pantalla, alineadas para que no se noten las juntas
+        // columnas de un píxel de pantalla; la altura se mide en cuatro puntos de cada una y el píxel de arriba se
+        // pinta solo en la parte que le toca, así el borde de la ola sale suave y no en escalones
         let s = p.scene.scale().max(1.0);
-        let step = 2.0 / s;
-        let x0 = (r.x * s).round() / s;
-        let columns = (w / step).floor() as usize;
-        let base = r.y + r.h - thick * 0.5;
+        let x0 = (r.x * s).round();
+        let columns = (w * s).floor() as usize;
+        let base = ((r.y + r.h - thick * 0.5) * s).round();
         // al principio de la canción la ola es pequeña, porque casi no hay línea
-        let rise = (r.h - thick * 0.5) * amp * (w / 60.0).min(1.0);
+        let rise = (r.h - thick * 0.5) * s * amp * (w / 60.0).min(1.0);
         for (phase, alpha) in [(2.4, 0.38), (0.0, 0.9)] {
             for i in 0..columns {
-                let u = (i as f32 + 0.5) / columns as f32;
-                let h = rise * crate::wave::height(u, time, phase);
-                if h >= 0.3 {
-                    p.scene.fill(Rect::new(x0 + i as f32 * step, base - h, step, h + 0.5), 0.0, color.with_alpha(alpha));
+                let h: f32 = (0..4).map(|k| crate::wave::height((i as f32 + (k as f32 + 0.5) / 4.0) / columns as f32, time, phase)).sum::<f32>() / 4.0 * rise;
+                if h < 0.05 {
+                    continue;
+                }
+                let x = (x0 + i as f32) / s;
+                let top = base - h;
+                let solid = top.ceil();
+                if solid < base {
+                    p.scene.fill(Rect::new(x, solid / s, 1.0 / s, (base - solid) / s), 0.0, color.with_alpha(alpha));
+                }
+                let part = solid - top;
+                if part > 0.02 {
+                    p.scene.fill(Rect::new(x, (solid - 1.0) / s, 1.0 / s, 1.0 / s), 0.0, color.with_alpha(alpha * part));
                 }
             }
         }

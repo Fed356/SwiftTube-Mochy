@@ -50,6 +50,9 @@ pub enum MediaKey {
     // lo elegido en el menú del overlay de letras, para guardarlo en los ajustes
     OverlayLock(bool),
     OverlayClose,
+    // lo mismo para la letra en el escritorio
+    DeskLock(bool),
+    DeskClose,
 }
 
 // el código virtual de windows de cada tecla

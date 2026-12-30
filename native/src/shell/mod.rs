@@ -707,8 +707,16 @@ impl Shell {
     #[cfg(windows)]
     fn sync_overlay(&self) {
         use std::hash::{Hash, Hasher};
-        if !settings_prefs::overlay_enabled(&self.settings) {
-            return crate::overlay::apply(None);
+        let card = settings_prefs::overlay_enabled(&self.settings);
+        let desk = settings_prefs::desktop_lyrics_enabled(&self.settings);
+        if !card {
+            crate::overlay::apply(None);
+        }
+        if !desk {
+            crate::overlay::desk::apply(None);
+        }
+        if !card && !desk {
+            return;
         }
         let found = match &self.lyrics {
             LyricsState::Found(found) if self.current.is_some() => Some(found),
@@ -742,6 +750,16 @@ impl Shell {
             crate::overlay::set_song(key, crate::overlay::Song { title, artist, cover, lines, note });
         }
         crate::overlay::set_clock(self.position(), self.lyrics_offset_ms() as f64 / 1000.0, self.duration(), self.playing());
+        if desk {
+            crate::overlay::desk::apply(Some(crate::overlay::desk::Config {
+                locked: settings_prefs::desktop_lyrics_locked(&self.settings),
+                face: lyrics::face(),
+                neon: lyrics::neon_mode(&self.settings),
+            }));
+        }
+        if !card {
+            return;
+        }
         crate::overlay::apply(Some(crate::overlay::Config {
             locked: settings_prefs::overlay_locked(&self.settings),
             back: 1.0 - settings_prefs::overlay_transparency(&self.settings) / 100.0,
@@ -750,6 +768,7 @@ impl Shell {
             neon: lyrics::neon_mode(&self.settings),
             desktop_only: settings_prefs::overlay_desktop_only(&self.settings),
             text_size: settings_prefs::overlay_text_size(&self.settings) / 100.0,
+            wave: settings_prefs::wave_bar_enabled(&self.settings),
         }));
     }
 
@@ -966,6 +985,15 @@ impl Shell {
                 }
                 MediaKey::OverlayClose => {
                     settings_prefs::set_pref(&mut self.settings, &["overlay", "enabled"], serde_json::json!(false));
+                    self.backend.update_settings(self.settings.clone());
+                    self.sync_overlay();
+                }
+                MediaKey::DeskLock(on) => {
+                    settings_prefs::set_pref(&mut self.settings, &["desktopLyrics", "locked"], serde_json::json!(on));
+                    self.backend.update_settings(self.settings.clone());
+                }
+                MediaKey::DeskClose => {
+                    settings_prefs::set_pref(&mut self.settings, &["desktopLyrics", "enabled"], serde_json::json!(false));
                     self.backend.update_settings(self.settings.clone());
                     self.sync_overlay();
                 }

@@ -1,10 +1,11 @@
 // SwiftTube: la ventanita del escritorio, dibujada por la app. Las notificaciones de windows no dejan cambiar su fondo,
 // así que esta copia su forma y pone detrás de la información la carátula muy desenfocada y teñida con su color.
 // El aviso del panel de notificaciones sigue siendo el de windows (ver notify.rs).
+use crate::popup_anim::{self, Kind};
 use std::cell::{Cell, OnceCell};
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicU8, Ordering};
 use std::time::Instant;
 
 // segundos en pantalla; con el ratón encima no se cierra
@@ -48,6 +49,13 @@ static FULLSCREEN: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn set_fullscreen(on: bool) {
     FULLSCREEN.store(on, Ordering::SeqCst);
+}
+
+// el ajuste "Animación de la notificación": 0 la de siempre; 1 libro, 2 deslizar, 3 espiral, 4 temblor
+static ANIMATION: AtomicU8 = AtomicU8::new(0);
+
+pub(crate) fn set_animation(code: u8) {
+    ANIMATION.store(code, Ordering::SeqCst);
 }
 
 // windows avisa de que hay algo a pantalla completa (2), un juego (3) o una presentación (4)
@@ -608,6 +616,8 @@ struct State {
     color: Rgb,
     born: Instant,
     amp: Cell<f32>,
+    // la animación elegida al nacer; None es la de siempre
+    kind: Option<Kind>,
     moved: Cell<(f64, Instant)>,
     scale: f32,
 }
@@ -824,8 +834,9 @@ unsafe fn let_go(hwnd: *mut c_void, state: &State) -> bool {
     true
 }
 
-// se le acabó el tiempo sola: se deshace en partículas, en otra ventana más grande, transparente y que no tapa los clics
-unsafe fn disintegrate(hwnd: *mut c_void, state: &State) {
+// las animaciones de entrada y salida van en otra ventana más grande, transparente y que no tapa los clics.
+// `kind` en None es la de siempre (se deshace en partículas); `entering` la reproduce al revés, para aparecer
+unsafe fn animate(hwnd: *mut c_void, state: &State, kind: Option<Kind>, entering: bool) {
     let l = &state.layout;
     let mut at = Rect { left: 0, top: 0, right: 0, bottom: 0 };
     if GetWindowRect(hwnd, &mut at) == 0 {
@@ -859,21 +870,33 @@ unsafe fn disintegrate(hwnd: *mut c_void, state: &State) {
     }
     let origin = Point { x: 0, y: 0 };
     let blend = Blend { op: 0, flags: 0, alpha: 255, format: 1 };
+    let secs = kind.map_or(DUST_SECS, Kind::secs);
     let born = Instant::now();
     let mut shown = false;
     // si empieza otra canción, el polvo se quita enseguida
-    while born.elapsed().as_secs_f32() < DUST_SECS && CURRENT.load(Ordering::SeqCst) == state.id {
+    while born.elapsed().as_secs_f32() < secs && CURRENT.load(Ordering::SeqCst) == state.id {
         let time = if shown { born.elapsed().as_secs_f32() } else { 0.0 };
-        scatter(air.pixels(), size.width, shot.pixels(), l.width, margin, time, state.scale);
+        match kind {
+            Some(kind) => {
+                let t = time / secs;
+                popup_anim::frame(kind, air.pixels(), size.width, shot.pixels(), l.width, margin, if entering { 1.0 - t } else { t }, state.scale);
+            }
+            None => scatter(air.pixels(), size.width, shot.pixels(), l.width, margin, time, state.scale),
+        }
         UpdateLayeredWindow(dust, std::ptr::null_mut(), std::ptr::null(), &size, air.dc, &origin, 0, &blend, 2);
         if !shown {
-            // primero aparece el polvo, idéntico, y después se esconde la de verdad: así no parpadea
+            // primero aparece la copia, idéntica, y después se esconde la de verdad: así no parpadea
             shown = true;
             ShowWindow(dust, 4);
             ON_SCREEN.store(dust, Ordering::SeqCst);
             ShowWindow(hwnd, 0);
         }
         std::thread::sleep(std::time::Duration::from_millis(12));
+    }
+    // al entrar, la de verdad vuelve a verse antes de quitar la copia
+    if entering && CURRENT.load(Ordering::SeqCst) == state.id {
+        ShowWindow(hwnd, 4);
+        ON_SCREEN.store(hwnd, Ordering::SeqCst);
     }
     let _ = ON_SCREEN.compare_exchange(dust, std::ptr::null_mut(), Ordering::SeqCst, Ordering::SeqCst);
     DestroyWindow(dust);
@@ -933,7 +956,7 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
                 if state.ticks_left.get() > 0 {
                     return false;
                 }
-                disintegrate(hwnd, state);
+                animate(hwnd, state, state.kind, false);
                 true
             });
             if done {
@@ -1019,6 +1042,12 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
                 l.close.has(x, y)
             });
             if close {
+                // con una animación elegida, la × también la usa
+                STATE.with(|s| {
+                    if let Some(state) = s.get().filter(|state| state.kind.is_some()) {
+                        animate(hwnd, state, state.kind, false);
+                    }
+                });
                 DestroyWindow(hwnd);
             }
             0
@@ -1084,6 +1113,7 @@ fn run(id: u64, title: String, subtitle: String, cover: Option<PathBuf>, simple:
             color,
             born: Instant::now(),
             amp: Cell::new(0.0),
+            kind: Kind::from_code(ANIMATION.load(Ordering::SeqCst)),
             moved: Cell::new((-1.0, Instant::now())),
             scale,
         });
@@ -1132,6 +1162,12 @@ fn run(id: u64, title: String, subtitle: String, cover: Option<PathBuf>, simple:
             STATE.with(|s| {
                 if let Some(state) = s.get() {
                     present(hwnd, state);
+                }
+            });
+            // el libro además se abre al llegar
+            STATE.with(|s| {
+                if let Some(state) = s.get().filter(|state| state.kind == Some(Kind::Book)) {
+                    animate(hwnd, state, state.kind, true);
                 }
             });
             ShowWindow(hwnd, 4);

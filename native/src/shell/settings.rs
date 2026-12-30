@@ -3,9 +3,10 @@
 use super::devices;
 use super::settings_integrations::{self, IntegrationsUi};
 use super::settings_prefs::{
+    desktop_lyrics_enabled, desktop_lyrics_locked,
     animated_covers_enabled, animations_enabled, autoplay_enabled, background_restriction_enabled, blur_enabled, blur_quality, build_eq_settings,
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
-    notifications_enabled, notifications_fullscreen_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, volume_vertical, wave_bar_enabled,
+    notifications_animation_enabled, notifications_animation_style, notifications_enabled, notifications_fullscreen_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, volume_vertical, wave_bar_enabled,
     yt_video_enabled, rounded_popup_enabled, Category, EQ_LABELS, EQ_PRESETS,
     overlay_desktop_only, overlay_enabled, overlay_locked, overlay_text_size, overlay_text_transparency, overlay_transparency,
 };
@@ -1109,7 +1110,7 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
     let (r_simple, f_simple) = toggle_row_note(ui, id("nt-simple"), Some("list"), "Modo simple", note, simple);
 
     let wave = wave_bar_enabled(&shell.settings);
-    let wave_note = ("La barra de tiempo del mini reproductor y de la ventanita se mueve como una ola", TEXT_SECONDARY);
+    let wave_note = ("La barra de tiempo del mini reproductor, la ventanita y el overlay se mueve como una ola", TEXT_SECONDARY);
     let (r_wave, f_wave) = toggle_row_note(ui, id("nt-wave"), Some("radio"), "Efecto de ola", wave_note, wave);
     if f_wave {
         set_pref(&mut shell.settings, &["notifications", "wave"], json!(!wave));
@@ -1122,6 +1123,24 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
     if f_round {
         set_pref(&mut shell.settings, &["notifications", "rounded"], json!(!rounded));
         *dirty = true;
+    }
+
+    let animated = notifications_animation_enabled(&shell.settings);
+    let anim_note = ("Elige cómo se va la ventanita. Apagado, se queda la animación de siempre", TEXT_SECONDARY);
+    let (r_anim, f_anim) = toggle_row_note(ui, id("nt-anim"), Some("radio"), "Cambiar la animación", anim_note, animated);
+    if f_anim {
+        set_pref(&mut shell.settings, &["notifications", "animation"], json!(!animated));
+        *dirty = true;
+    }
+    let style = notifications_animation_style(&shell.settings).to_string();
+    let mut styles = row().gap(6.0).px(14.0).py(8.0);
+    for (i, (key, label)) in [("libro", "Libro"), ("deslizar", "Deslizar abajo"), ("espiral", "Espiral"), ("temblor", "Temblor y polvo")].into_iter().enumerate() {
+        let me = id_at("nt-style", i);
+        if ui.clicked(me) {
+            set_pref(&mut shell.settings, &["notifications", "animationStyle"], json!(key));
+            *dirty = true;
+        }
+        styles = styles.child(action_pill(ui, me, label, false, style == key));
     }
 
     if f_on {
@@ -1152,7 +1171,10 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
             .child(row_divider())
             .child(r_wave)
             .child(row_divider())
-            .child(r_round),
+            .child(r_round)
+            .child_if(cfg!(windows), row_divider)
+            .child_if(cfg!(windows), || r_anim)
+            .child_if(cfg!(windows) && animated, || styles.wrap()),
     )
 }
 
@@ -1218,7 +1240,28 @@ fn render_lyrics_style<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> 
         );
     }
     crate::shell::lyrics::apply_style(&shell.settings);
-    col().w_full().child(page_title("Lyrics")).child(group)
+    let desk = desktop_lyrics_enabled(&shell.settings);
+    let desk_note = ("Solo la letra, sobre el escritorio. Se pausa mientras estás en otra ventana", TEXT_SECONDARY);
+    let (r_desk, flip_desk) = toggle_row_note(ui, id("ly-desk"), Some("home"), "Letra en el escritorio", desk_note, desk);
+    if flip_desk {
+        set_pref(&mut shell.settings, &["desktopLyrics", "enabled"], serde_json::json!(!desk));
+        *dirty = true;
+    }
+    let pinned = desktop_lyrics_locked(&shell.settings);
+    let pin_note = ("Sin fijar, arrástrala para moverla y tira de su esquina para cambiar el tamaño", TEXT_SECONDARY);
+    let (r_pin, flip_pin) = toggle_row_note(ui, id("ly-desk-pin"), Some("pointer"), "Fijar posición y tamaño", pin_note, pinned);
+    if flip_pin {
+        set_pref(&mut shell.settings, &["desktopLyrics", "locked"], serde_json::json!(!pinned));
+        *dirty = true;
+    }
+    let desk_group = card_group().child(r_desk).child_if(desk, row_divider).child_if(desk, || r_pin);
+
+    col()
+        .w_full()
+        .child(page_title("Lyrics"))
+        .child(group)
+        .child_if(cfg!(windows), || section_title("Escritorio"))
+        .child_if(cfg!(windows), || desk_group)
 }
 
 // SwiftTube: el overlay de letras en el escritorio

@@ -135,6 +135,7 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Video de YouTube de fondo", keywords: "youtube video music video cover mv", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Desenfoque por distancia", keywords: "lyrics blur", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Brillo en alta calidad", keywords: "glow bloom lyrics", cat: Category::NowPlaying, sub: None },
+    SearchEntry { title: "Letra en el escritorio", keywords: "lyrics letras escritorio desktop fijar tamano", cat: Category::Lyrics, sub: None },
     SearchEntry { title: "Color del neón", keywords: "neon lyrics letras color cancion varios cian", cat: Category::Lyrics, sub: None },
     SearchEntry { title: "Overlay de letras", keywords: "overlay lyrics escritorio flotante transparencia posicion bloquear", cat: Category::Overlay, sub: None },
     SearchEntry { title: "Overlay solo en el escritorio", keywords: "overlay lyrics escritorio ventanas tapan encima de todo", cat: Category::Overlay, sub: None },
@@ -152,6 +153,7 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Notificaciones en pantalla completa", keywords: "fullscreen juego video ventanita encima", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Efecto de ola", keywords: "ola onda wave barra progreso mini reproductor ventanita", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Bordes redondeados", keywords: "esquinas redondas ventanita windows 10 rounded", cat: Category::Notifications, sub: None },
+    SearchEntry { title: "Animación de la notificación", keywords: "animacion libro deslizar espiral temblor particulas thanos ventanita", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Modo simple de notificaciones", keywords: "simple compacto caratula pequeña botones iconos", cat: Category::Notifications, sub: None },
     SearchEntry { title: "Tema", keywords: "theme skin miku hatsune original mochy bailarina dancer chibi", cat: Category::Appearance, sub: None },
     SearchEntry { title: "Avance automático del carrusel de Inicio", keywords: "hero carousel", cat: Category::Appearance, sub: None },
@@ -410,6 +412,16 @@ pub(crate) fn notifications_simple_mode(s: &AppSettings) -> bool {
     pref_bool(s, &["notifications", "simple"], false)
 }
 
+// cambiar la animación de la notificación; apagado queda la de siempre
+pub(crate) fn notifications_animation_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["notifications", "animation"], false)
+}
+
+// cuál: "libro", "deslizar", "espiral" o "temblor"
+pub(crate) fn notifications_animation_style(s: &AppSettings) -> &str {
+    pref_str(s, &["notifications", "animationStyle"], "libro")
+}
+
 // el volumen del mini reproductor de pie en vez de acostado
 pub(crate) fn volume_vertical(s: &AppSettings) -> bool {
     pref_bool(s, &["playback", "volumeVertical"], false)
@@ -423,6 +435,15 @@ pub(crate) fn rounded_popup_enabled(s: &AppSettings) -> bool {
 // la barra de tiempo con efecto de ola, en el mini reproductor y en la ventanita
 pub(crate) fn wave_bar_enabled(s: &AppSettings) -> bool {
     pref_bool(s, &["notifications", "wave"], true)
+}
+
+// la letra suelta en el escritorio, y si está fijada
+pub(crate) fn desktop_lyrics_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["desktopLyrics", "enabled"], false)
+}
+
+pub(crate) fn desktop_lyrics_locked(s: &AppSettings) -> bool {
+    pref_bool(s, &["desktopLyrics", "locked"], false)
 }
 
 // el overlay de letras en el escritorio

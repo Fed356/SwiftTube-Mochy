@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::Instant;
 
+// la letra en el escritorio, que comparte con la tarjeta la canción, el reloj y el dibujo de las letras
+pub(crate) mod desk;
+
 // cómo se ve y cómo se comporta, según los ajustes
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Config {
@@ -26,6 +29,8 @@ pub(crate) struct Config {
     pub desktop_only: bool,
     // el tamaño de la letra que se canta, de 0.7 a 1.6 veces el normal
     pub text_size: f32,
+    // el ajuste "Efecto de ola", para la barra de la canción
+    pub wave: bool,
 }
 
 // la carátula ya preparada
@@ -643,8 +648,13 @@ struct State {
     wanted: RefCell<String>,
     // el fondo ya armado y para qué carátula y opacidad
     back: RefCell<(String, f32, Vec<u32>)>,
-    // lo último que se dibujó, para no repetirlo
+    // lo último que se dibujó, para no repetirlo: todo menos la barra, y la barra
     drawn: RefCell<String>,
+    base: RefCell<Vec<u32>>,
+    bar_drawn: RefCell<String>,
+    // la ola de la barra: cuándo nació y su altura actual, de 0 a 1
+    born: Instant,
+    amp: Cell<f32>,
     changed: Cell<Instant>,
     shown_line: RefCell<String>,
     // mientras se arrastra: dónde se agarró, respecto a la esquina de la ventana
@@ -694,6 +704,28 @@ fn fit_cover(state: &State, l: &Layout, cover: &Cover) {
     *scaled = Some(Scaled { url: cover.url.clone(), width: l.width, thumb, back });
 }
 
+// la ola sobre lo ya reproducido, con el borde suavizado: cada columna se mide en cuatro puntos
+fn wave(canvas: &mut [u32], width: i32, bar: Rect, filled: i32, time: f32, rise: f32, color: Rgb, opacity: f32) {
+    if filled < 4 || rise < 0.5 {
+        return;
+    }
+    let base = (bar.top + bar.bottom) / 2;
+    // al principio de la canción la ola es pequeña, porque casi no hay línea
+    let rise = rise * (filled as f32 / (rise * 5.0)).min(1.0);
+    for (phase, alpha) in [(2.4, 0.38), (0.0, 0.9)] {
+        for i in 0..filled {
+            let h: f32 = (0..4).map(|k| crate::wave::height((i as f32 + (k as f32 + 0.5) / 4.0) / filled as f32, time, phase)).sum::<f32>() / 4.0 * rise;
+            let top = base as f32 - h;
+            for y in (top.floor() as i32).max(0)..base {
+                let cover = (y as f32 + 1.0 - top).clamp(0.0, 1.0);
+                if let Some(p) = canvas.get_mut((y * width + bar.left + i) as usize) {
+                    over(p, color, alpha * opacity * cover);
+                }
+            }
+        }
+    }
+}
+
 // arma la tarjeta y se la entrega a windows, solo si algo cambió
 unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     let Some(song) = SONG.lock().ok().and_then(|s| s.clone()) else { return };
@@ -726,14 +758,28 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     let part = if duration > 0.0 { (position / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
     let filled = ((l.bar.right - l.bar.left) as f32 * part).round() as i32;
     let look = format!(
-        "{}|{}|{line}|{next}|{ready}|{filled}|{playing}|{fade:.2}|{}|{}|{:?}|{:?}|{}|{}",
+        "{}|{}|{line}|{next}|{ready}|{playing}|{fade:.2}|{}|{}|{:?}|{:?}|{}|{}",
         song.title, song.artist, config.back, config.ink, config.face, config.neon, l.width, config.text_size
     );
-    if *state.drawn.borrow() == look {
+    // la ola sube mientras la canción avanza y se aplana en pausa
+    let target = if config.wave && playing { 1.0 } else { 0.0 };
+    let mut amp = state.amp.get() + (target - state.amp.get()) * 0.1;
+    if (amp - target).abs() < 0.01 {
+        amp = target;
+    }
+    state.amp.set(amp);
+    let time = state.born.elapsed().as_secs_f32();
+    let bar_look = format!("{filled}|{amp:.2}|{}", if amp > 0.0 { time } else { 0.0 });
+    let fresh = *state.drawn.borrow() != look;
+    if !fresh && *state.bar_drawn.borrow() == bar_look {
         return;
     }
-    *state.drawn.borrow_mut() = look;
+    *state.bar_drawn.borrow_mut() = bar_look;
+    let width = l.width;
+    let scale = view.scale;
 
+    // todo lo que no es la barra solo se vuelve a armar cuando cambia
+    if fresh {
     {
         let mut back = state.back.borrow_mut();
         if back.0 != ready || back.1 != config.back || back.2.is_empty() {
@@ -741,8 +787,6 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
         }
     }
     let mut canvas = state.back.borrow().2.clone();
-    let width = l.width;
-    let scale = view.scale;
 
     let Some(mut pen) = Surface::new(l.width, l.height) else { return };
     // el título, el artista y la línea que viene, con la letra del sistema salvo la que viene
@@ -775,10 +819,19 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
             paste(&mut canvas, width, Rect { left, top, right: left + size, bottom: top + size }, icon, 0.0, config.ink);
         }
     }
+    *state.base.borrow_mut() = canvas;
+    *state.drawn.borrow_mut() = look;
+    }
+
+    let mut canvas = state.base.borrow().clone();
+    if canvas.len() != (l.width * l.height) as usize {
+        return;
+    }
+    let lit = neon.map_or(WHITE, |tones| tones[0]);
+    wave(&mut canvas, width, l.bar, filled, time, 11.0 * scale * amp, lit, config.ink);
     let thick = (l.bar.bottom - l.bar.top) as f32 / 2.0;
     fill(&mut canvas, width, l.bar, thick, WHITE, 0.24 * config.ink);
     if filled > 0 {
-        let lit = neon.map_or(WHITE, |tones| tones[0]);
         fill(&mut canvas, width, Rect { right: l.bar.left + filled, ..l.bar }, thick, lit, 0.95 * config.ink);
     }
     // la esquina para cambiar el tamaño, seis puntitos en triángulo
@@ -790,6 +843,7 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
         fill(&mut canvas, width, Rect { left: right - dot, top: bottom - dot, right, bottom }, dot as f32 / 2.0, WHITE, 0.4 * config.ink);
     }
 
+    let Some(mut pen) = Surface::new(l.width, l.height) else { return };
     pen.pixels().copy_from_slice(&canvas);
     let size = Size { width: l.width, height: l.height };
     let origin = Point { x: 0, y: 0 };
@@ -886,7 +940,7 @@ unsafe fn keep_on_top(hwnd: *mut c_void) {
 }
 
 // en el modo escritorio las ventanas lo tapan, pero al mostrar el escritorio tiene que seguir viéndose
-unsafe fn arrange(hwnd: *mut c_void, state: &State) {
+unsafe fn arrange(hwnd: *mut c_void, raised: &Cell<Option<bool>>) {
     let front = GetForegroundWindow();
     if front == hwnd {
         return;
@@ -894,15 +948,15 @@ unsafe fn arrange(hwnd: *mut c_void, state: &State) {
     let mut name = [0u16; 64];
     let length = GetClassNameW(front, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
     let class = String::from_utf16_lossy(&name[..length.min(name.len())]);
-    // la barra de tareas no cambia nada
-    if class == "Shell_TrayWnd" && state.raised.get().is_some() {
+    // la barra de tareas y el menú de las propias letras no cambian nada
+    if (class == "Shell_TrayWnd" || class.starts_with("SwiftTubeLetras")) && raised.get().is_some() {
         return;
     }
     let desktop = class == "Progman" || class == "WorkerW";
-    if state.raised.get() == Some(desktop) {
+    if raised.get() == Some(desktop) {
         return;
     }
-    state.raised.set(Some(desktop));
+    raised.set(Some(desktop));
     if desktop {
         keep_on_top(hwnd);
     } else {
@@ -1073,7 +1127,7 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
                         state.raised.set(None);
                     }
                     if (changed || ticks % 6 == 0) && !state.menu_open.get() {
-                        arrange(hwnd, state);
+                        arrange(hwnd, &state.raised);
                     }
                 } else if (changed || ticks % 20 == 0) && !state.menu_open.get() {
                     state.raised.set(None);
@@ -1150,6 +1204,10 @@ fn run() {
             wanted: RefCell::new(String::new()),
             back: RefCell::new((String::new(), 0.0, Vec::new())),
             drawn: RefCell::new(String::new()),
+            base: RefCell::new(Vec::new()),
+            bar_drawn: RefCell::new(String::new()),
+            born: Instant::now(),
+            amp: Cell::new(0.0),
             changed: Cell::new(Instant::now()),
             shown_line: RefCell::new(String::new()),
             grab: Cell::new(None),

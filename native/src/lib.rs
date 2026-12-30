@@ -20,6 +20,8 @@ mod pages;
 mod overlay;
 #[cfg(windows)]
 mod popup;
+#[cfg(windows)]
+mod popup_anim;
 mod shell;
 mod system;
 mod theme;

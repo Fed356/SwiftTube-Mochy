@@ -375,6 +375,17 @@ impl Shell {
             crate::popup::set_wave(super::settings_prefs::wave_bar_enabled(&self.settings));
             #[cfg(windows)]
             crate::popup::set_rounded(super::settings_prefs::rounded_popup_enabled(&self.settings));
+            #[cfg(windows)]
+            crate::popup::set_animation(if super::settings_prefs::notifications_animation_enabled(&self.settings) {
+                match super::settings_prefs::notifications_animation_style(&self.settings) {
+                    "deslizar" => 2,
+                    "espiral" => 3,
+                    "temblor" => 4,
+                    _ => 1,
+                }
+            } else {
+                0
+            });
             crate::notify::song_changed(&song.title, &song.artist_names(), &song.thumbnail, popup, simple);
         }
         self.current = Some(song);
