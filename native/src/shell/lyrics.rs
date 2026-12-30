@@ -916,7 +916,7 @@ static NEON: AtomicU8 = AtomicU8::new(0);
 // los tres colores de la carátula que suena, como 0x00RRGGBB
 static SONG: [AtomicU32; 3] = [AtomicU32::new(0x39F6FF), AtomicU32::new(0x39F6FF), AtomicU32::new(0x39F6FF)];
 
-// la tipografía y la animación que salieron sorteadas para la canción que suena, de 1 a 5
+// la tipografía y la animación que salieron sorteadas para la canción que suena, de 1 a 5 y de 1 a 6
 static DRAWN_FACE: AtomicU8 = AtomicU8::new(1);
 static DRAWN_ANIM: AtomicU8 = AtomicU8::new(1);
 
@@ -929,9 +929,9 @@ pub(crate) fn shuffle() {
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
     // los relojes suelen avanzar de 100 en 100 ns, así que se revuelven los bits
     let mixed = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    for (slot, bits) in [(&DRAWN_FACE, mixed >> 32), (&DRAWN_ANIM, mixed >> 48)] {
+    for (slot, bits, count) in [(&DRAWN_FACE, mixed >> 32, 5u8), (&DRAWN_ANIM, mixed >> 48, 6u8)] {
         let old = slot.load(Ordering::Relaxed);
-        slot.store((old - 1 + 1 + (bits % 4) as u8) % 5 + 1, Ordering::Relaxed);
+        slot.store((old - 1 + 1 + (bits % (count as u64 - 1)) as u8) % count + 1, Ordering::Relaxed);
     }
 }
 

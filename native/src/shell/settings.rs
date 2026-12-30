@@ -1140,11 +1140,14 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
     // las vistas van en un carrusel horizontal, que se mueve con las flechas o deslizando de lado
     let strip = id("nt-styles");
     let (back, forward) = (id("nt-styles-back"), id("nt-styles-next"));
+    // tres vistas a la vez: cada una ocupa un tercio del ancho del carrusel
+    let tile = ui.rect(strip).map_or(230.0, |r| ((r.w - 48.0) / 3.0).max(120.0));
+    let fit = tile - 12.0;
     if ui.clicked(back) {
-        ui.nudge_scroll(strip, -344.0);
+        ui.nudge_scroll(strip, -(tile + 10.0));
     }
     if ui.clicked(forward) {
-        ui.nudge_scroll(strip, 344.0);
+        ui.nudge_scroll(strip, tile + 10.0);
     }
     let arrows = row()
         .w_full()
@@ -1154,7 +1157,7 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
         .child(action_pill(ui, back, "‹ Anterior", false, false))
         .child(action_pill(ui, forward, "Siguiente ›", false, false));
     let mut styles = row().w_full().scroll_x(strip).gap(10.0).px(14.0).py(10.0);
-    for (i, (key, label)) in [("libro", "Libro"), ("deslizar", "Deslizar abajo"), ("espiral", "Portal"), ("temblor", "Temblor y polvo"), ("tnt", "TNT de Minecraft")].into_iter().enumerate() {
+    for (i, (key, label)) in [("libro", "Libro"), ("deslizar", "Deslizar abajo"), ("espiral", "Portal"), ("temblor", "Temblor y polvo"), ("tnt", "TNT de Minecraft"), ("derretir", "Derretido")].into_iter().enumerate() {
         let me = id_at("nt-style", i);
         let picture_id = id_at("nt-preview", i);
         if ui.clicked(me) || (cfg!(windows) && ui.clicked(picture_id)) {
@@ -1168,9 +1171,9 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
                 hover_index = Some(i);
             }
             let picture = match (shell.anim_preview.image(i), shell.anim_preview.size()) {
-                (Some(img), Some((w, h))) => image(img).id(picture_id).w(w).h(h),
+                (Some(img), Some((w, h))) => image(img).id(picture_id).w(fit).h(h * fit / w),
                 // mientras se prepara la ventanita
-                _ => div().id(picture_id).w(322.0).h(320.0).radius(14.0).bg(Color::WHITE.with_alpha(0.05)).center().child(text("Preparando vista previa…", font(12.0, TEXT_SECONDARY))),
+                _ => div().id(picture_id).w(fit).h(fit).radius(14.0).bg(Color::WHITE.with_alpha(0.05)).center().child(text("Preparando vista previa…", font(12.0, TEXT_SECONDARY))),
             };
             let selected = style == key;
             styles = styles.child(

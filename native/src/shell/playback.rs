@@ -387,6 +387,7 @@ impl Shell {
                     "espiral" => 3,
                     "temblor" => 4,
                     "tnt" | "pescar" => 5,
+                    "derretir" => 6,
                     _ => 1,
                 }
             } else {

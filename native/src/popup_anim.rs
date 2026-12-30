@@ -9,6 +9,7 @@ pub(crate) enum Kind {
     Spiral,
     Quake,
     Tnt,
+    Melt,
 }
 
 impl Kind {
@@ -20,6 +21,7 @@ impl Kind {
             3 => Some(Kind::Spiral),
             4 => Some(Kind::Quake),
             5 => Some(Kind::Tnt),
+            6 => Some(Kind::Melt),
             _ => None,
         }
     }
@@ -32,6 +34,7 @@ impl Kind {
             Kind::Spiral => 1.4,
             Kind::Quake => 2.1,
             Kind::Tnt => 1.9,
+            Kind::Melt => 1.6,
         }
     }
 }
@@ -331,6 +334,34 @@ fn tnt(s: &Scene, out: &mut [u32], t: f32) {
     }
 }
 
+// se derrite como un líquido y gotea hasta un charco; al llegar, al revés, vuelve a tomar forma
+fn melt(s: &Scene, out: &mut [u32], t: f32) {
+    let (w, h, m) = (s.width as f32, s.height as f32, s.margin as f32);
+    let floor = m + h + m * 0.7;
+    let fade = 1.0 - smooth((t - 0.8) / 0.2);
+    for px in 0..s.out_width {
+        // cada columna empieza a caer en un momento distinto, y eso forma las gotas
+        let x = (px - s.margin) as f32 / s.scale.max(0.01);
+        let late = ((x * 0.045).sin() * 0.5 + (x * 0.113 + 2.0).sin() * 0.3 + 0.8).clamp(0.0, 1.6) * 0.2;
+        let gone = ((t - late * 0.7) / (1.0 - late * 0.7)).clamp(0.0, 1.0);
+        let top = m + gone * gone * (floor - m - 7.0 * s.scale);
+        let bottom = m + h + smooth(gone * 1.7) * (floor - m - h) * (1.0 - late);
+        let bottom = bottom.max(top + 7.0 * s.scale * fade);
+        for py in (top.max(0.0) as i32)..(bottom.ceil() as i32).min(s.out_height) {
+            let down = ((py as f32 + 0.5 - top) / (bottom - top).max(1.0)).clamp(0.0, 1.0);
+            // ondas de lado, más fuertes cuanto más líquido está
+            let wave = (py as f32 * 0.07 / s.scale.max(0.01) + t * 14.0).sin() * 9.0 * s.scale * gone;
+            let from_x = (px - s.margin) as f32 + wave;
+            if from_x < -0.5 || from_x > w - 0.5 {
+                continue;
+            }
+            let value = sample(s, from_x, down * (h - 1.0));
+            let shine = 1.0 + 0.25 * gone * (1.0 - (down - 0.1).abs() * 8.0).max(0.0);
+            over(&mut out[(py * s.out_width + px) as usize], shade(value, shine, fade));
+        }
+    }
+}
+
 // el fotograma en el momento `t`, de 0 (la ventanita entera) a 1 (ya no queda nada)
 pub(crate) fn frame(kind: Kind, out: &mut [u32], out_width: i32, shot: &[u32], width: i32, margin: i32, t: f32, scale: f32) {
     out.fill(0);
@@ -346,5 +377,6 @@ pub(crate) fn frame(kind: Kind, out: &mut [u32], out_width: i32, shot: &[u32], w
         Kind::Spiral => spiral(&s, out, t),
         Kind::Quake => quake(&s, out, t),
         Kind::Tnt => tnt(&s, out, t),
+        Kind::Melt => melt(&s, out, t),
     }
 }
