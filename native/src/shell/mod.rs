@@ -531,6 +531,7 @@ impl Shell {
         #[cfg(target_os = "linux")]
         self.poll_mpris();
         lyrics::apply_style(&self.settings);
+        self.sync_song_colors();
         #[cfg(windows)]
         self.poll_media_keys();
         #[cfg(target_os = "linux")]
@@ -684,6 +685,70 @@ impl Shell {
             }
         }
         self.take_side_replies();
+        #[cfg(windows)]
+        self.sync_overlay();
+    }
+
+    // SwiftTube: los colores de la carátula que suena, para el neón de las letras
+    fn sync_song_colors(&self) {
+        if lyrics::neon_mode(&self.settings) < 2 {
+            return;
+        }
+        let cells: Option<Vec<crate::neon::Rgb>> = self
+            .current
+            .as_ref()
+            .and_then(|s| self.images.grid(&s.thumbnail))
+            // la rejilla viene oscurecida al 80 %
+            .map(|grid| grid.chunks_exact(4).map(|c| [(c[0] / 0.8).min(1.0), (c[1] / 0.8).min(1.0), (c[2] / 0.8).min(1.0)]).collect());
+        lyrics::set_song_colors(cells.as_deref());
+    }
+
+    // SwiftTube: el overlay de letras recibe los ajustes, el reloj y, cuando cambia, la canción con su letra
+    #[cfg(windows)]
+    fn sync_overlay(&self) {
+        use std::hash::{Hash, Hasher};
+        if !settings_prefs::overlay_enabled(&self.settings) {
+            return crate::overlay::apply(None);
+        }
+        let found = match &self.lyrics {
+            LyricsState::Found(found) if self.current.is_some() => Some(found),
+            _ => None,
+        };
+        let note = match &self.lyrics {
+            _ if self.current.is_none() => "Pon una canción para ver su letra",
+            LyricsState::Finding => "Buscando la letra...",
+            LyricsState::Found(f) if f.is_synced => "",
+            LyricsState::Found(_) => "Esta letra no viene sincronizada",
+            _ => "Aún no hay letra para esta canción",
+        };
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.current.as_ref().map(|s| s.id.as_str()).hash(&mut hasher);
+        found.map(|f| (f.lines.as_ptr() as usize, f.lines.len(), f.provider_name.as_str())).hash(&mut hasher);
+        note.hash(&mut hasher);
+        let key = hasher.finish();
+        if !crate::overlay::song_is(key) {
+            let mut lines = Vec::new();
+            if let Some(f) = found.filter(|f| f.is_synced) {
+                let sung: Vec<_> = f.lines.iter().filter(|l| !l.text.trim().is_empty()).collect();
+                for (i, line) in sung.iter().enumerate() {
+                    let next = sung.get(i + 1).map_or(line.time + 8.0, |n| n.time);
+                    lines.push((line.time, line.end.unwrap_or(next).max(line.time), line.text.trim().to_string()));
+                }
+            }
+            let (title, artist, cover) = self.current.as_ref().map_or_else(
+                || ("SwiftTube".to_string(), String::new(), String::new()),
+                |s| (s.title.clone(), s.artist_names(), s.thumbnail.clone()),
+            );
+            crate::overlay::set_song(key, crate::overlay::Song { title, artist, cover, lines, note });
+        }
+        crate::overlay::set_clock(self.position(), self.lyrics_offset_ms() as f64 / 1000.0, self.duration(), self.playing());
+        crate::overlay::apply(Some(crate::overlay::Config {
+            locked: settings_prefs::overlay_locked(&self.settings),
+            back: 1.0 - settings_prefs::overlay_transparency(&self.settings) / 100.0,
+            ink: 1.0 - settings_prefs::overlay_text_transparency(&self.settings) / 100.0,
+            face: lyrics::face(),
+            neon: lyrics::neon_mode(&self.settings),
+        }));
     }
 
     // one answer from the backend that doesn't need the gpu, the ones that do wait for the next drawn frame
@@ -893,6 +958,15 @@ impl Shell {
                 MediaKey::Next => self.next(),
                 MediaKey::PlayPause => self.toggle_play(),
                 MediaKey::Stop => self.stop_playback(),
+                MediaKey::OverlayLock(on) => {
+                    settings_prefs::set_pref(&mut self.settings, &["overlay", "locked"], serde_json::json!(on));
+                    self.backend.update_settings(self.settings.clone());
+                }
+                MediaKey::OverlayClose => {
+                    settings_prefs::set_pref(&mut self.settings, &["overlay", "enabled"], serde_json::json!(false));
+                    self.backend.update_settings(self.settings.clone());
+                    self.sync_overlay();
+                }
                 MediaKey::NoticeSeek(at) => {
                     if self.duration() > 0.0 {
                         self.seek(at * self.duration());
@@ -921,6 +995,7 @@ impl Shell {
         #[cfg(target_os = "linux")]
         self.poll_mpris();
         lyrics::apply_style(&self.settings);
+        self.sync_song_colors();
         #[cfg(windows)]
         self.poll_media_keys();
         #[cfg(target_os = "linux")]
@@ -932,6 +1007,8 @@ impl Shell {
         self.take_side_replies();
         self.tick_playback(time);
         self.tick_clock(time);
+        #[cfg(windows)]
+        self.sync_overlay();
         #[cfg(target_os = "linux")]
         self.sync_mpris();
         #[cfg(target_os = "linux")]

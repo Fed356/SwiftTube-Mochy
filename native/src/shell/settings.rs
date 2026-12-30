@@ -7,6 +7,7 @@ use super::settings_prefs::{
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
     notifications_enabled, notifications_fullscreen_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, volume_vertical, wave_bar_enabled,
     yt_video_enabled, rounded_popup_enabled, Category, EQ_LABELS, EQ_PRESETS,
+    overlay_enabled, overlay_locked, overlay_text_transparency, overlay_transparency,
 };
 use super::transition_picture;
 use super::Shell;
@@ -351,6 +352,7 @@ fn build_right_pane<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool, reset_
         Category::Experimental => render_experimental(shell, ui),
         Category::Notifications => render_notifications(shell, ui, dirty),
         Category::Lyrics => render_lyrics_style(shell, ui, dirty),
+        Category::Overlay => render_overlay(shell, ui, dirty),
     };
     // while a phone is steered, these same settings win on it too, so a line up top says so
     let body = match shell.steering_remote_name().filter(|_| shell.steer.is_some()) {
@@ -1172,7 +1174,18 @@ fn render_lyrics_style<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> 
         set_pref(&mut shell.settings, &["lyricsStyle", "fonts"], serde_json::json!(!fonts));
         *dirty = true;
     }
-    let mut group = card_group().child(r_neon).child(row_divider()).child(r_fonts);
+    // de qué color brilla el neón
+    let tone = pref_str(&shell.settings, &["lyricsStyle", "neonColor"], "cian").to_string();
+    let mut tones = row().gap(6.0).px(14.0).py(8.0);
+    for (i, (key, label)) in [("cian", "Cian"), ("song", "Color de la canción"), ("multi", "Varios colores de la canción")].into_iter().enumerate() {
+        let me = id_at("ly-tone", i);
+        if ui.clicked(me) {
+            set_pref(&mut shell.settings, &["lyricsStyle", "neonColor"], serde_json::json!(key));
+            *dirty = true;
+        }
+        tones = tones.child(action_pill(ui, me, label, false, tone == key));
+    }
+    let mut group = card_group().child(r_neon).child_if(neon, || tones.wrap()).child(row_divider()).child(r_fonts);
 
     // cada fila se dibuja con su propia letra como muestra
     let names = ["Minecraft", "Handwritten", "Sans-serif", "Bebas Neue", "Dibujo"];
@@ -1206,6 +1219,56 @@ fn render_lyrics_style<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> 
     }
     crate::shell::lyrics::apply_style(&shell.settings);
     col().w_full().child(page_title("Lyrics")).child(group)
+}
+
+// SwiftTube: el overlay de letras en el escritorio
+fn render_overlay<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
+    let on = overlay_enabled(&shell.settings);
+    let locked = overlay_locked(&shell.settings);
+
+    let note = ("Tarjeta flotante con la canción y su letra, con la tipografía y el neón de Lyrics", TEXT_SECONDARY);
+    let (r_on, f_on) = toggle_row_note(ui, id("ov-on"), Some("winMax"), "Mostrar el overlay", note, on);
+    if f_on {
+        set_pref(&mut shell.settings, &["overlay", "enabled"], json!(!on));
+        *dirty = true;
+    }
+    let lock_note = ("Arrástralo para moverlo. Bloqueado queda fijo (también con clic derecho sobre él)", TEXT_SECONDARY);
+    let (r_lock, f_lock) = toggle_row_note(ui, id("ov-lock"), Some("pointer"), "Bloquear posición", lock_note, locked);
+    if f_lock {
+        set_pref(&mut shell.settings, &["overlay", "locked"], json!(!locked));
+        *dirty = true;
+    }
+
+    let mut places = row().gap(6.0).px(14.0).py(10.0);
+    for (idx, label) in ["Arriba", "Centro", "Abajo"].into_iter().enumerate() {
+        let me = id_at("ov-place", idx);
+        if ui.clicked(me) && !locked {
+            #[cfg(windows)]
+            crate::overlay::place(idx as u8);
+        }
+        places = places.child(action_pill(ui, me, label, false, false));
+    }
+
+    let back = overlay_transparency(&shell.settings);
+    let (r_back, back_changed) = slider_row(ui, id("ov-back"), "Transparencia del fondo", format!("{}%", back.round() as i32), back, 0.0, 100.0, 5.0);
+    if let Some(value) = back_changed {
+        set_pref(&mut shell.settings, &["overlay", "transparency"], json!(value));
+        *dirty = true;
+    }
+    let letters = overlay_text_transparency(&shell.settings);
+    let (r_letters, letters_changed) = slider_row(ui, id("ov-text"), "Transparencia de las letras", format!("{}%", letters.round() as i32), letters, 0.0, 80.0, 5.0);
+    if let Some(value) = letters_changed {
+        set_pref(&mut shell.settings, &["overlay", "textTransparency"], json!(value));
+        *dirty = true;
+    }
+
+    col()
+        .w_full()
+        .child(page_title("Overlay de letras"))
+        .child(card_group().child(r_on).child(row_divider()).child(r_lock).child_if(!locked, row_divider).child_if(!locked, || places))
+        .child(section_title("Transparencia"))
+        .child(card_group().child(r_back).child(row_divider()).child(r_letters))
+        .child_if(!cfg!(windows), || section_title("El overlay solo está disponible en Windows"))
 }
 
 // customisation

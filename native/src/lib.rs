@@ -13,8 +13,11 @@ mod images;
 mod media_keys;
 #[cfg(target_os = "linux")]
 mod mpris;
+mod neon;
 mod notify;
 mod pages;
+#[cfg(windows)]
+mod overlay;
 #[cfg(windows)]
 mod popup;
 mod shell;

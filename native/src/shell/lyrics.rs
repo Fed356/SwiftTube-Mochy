@@ -1,6 +1,6 @@
 // the phone's lyrics (LyricsGlowLine, LyricsScreen, LyricsStagger) for the right pane and the full player, with anchored scaling, a springy rise and swell per letter, a trailing agsl bloom, linger on exit and click to seek
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use super::lyrics_anim::{
     backing_presence, settled_swell, split_line, sweep_head, InterludeState, KaraokeFrame, LineMotion, LineParts, ACTIVE_SCALE,
     BACKING_SCALE, BLOOM_LAG_CHARS, BLOOM_RADIUS_PX, BLOOM_SPAN_CHARS, BLOOM_STRENGTH, BLUR_SECS, DEFAULT_SCALE, DROP_EM,
@@ -220,7 +220,7 @@ pub(crate) fn view<'a>(ui: &mut Ui, state: &'a LyricsState, sung: Option<usize>,
         if let Some(rd) = readings_for(&parts[i], size, look.romanize) {
             return read_line(shown, roomy(words(), &rd).align(side), rd);
         }
-        let base = text(shown, words().align(side));
+        let base = still_line(shown, words().align(side));
         match roman_text(line) {
             Some(r) => col().w_full().child(base).child(text(r, faced(font(r_size, ink().with_alpha(0.56)).line_height(1.28).tracking(-0.01).align(side))).margin(5.0, 0.0, 0.0, 0.0)),
             None => base,
@@ -323,7 +323,7 @@ pub(crate) fn view<'a>(ui: &mut Ui, state: &'a LyricsState, sung: Option<usize>,
         } else if let Some(rd) = readings_for(part, size, look.romanize) {
             read_line(lead_text, roomy(words(), &rd).align(side), rd)
         } else {
-            text(lead_text, words().align(side))
+            still_line(lead_text, words().align(side))
         };
 
         // the backing vocal sits smaller underneath, grows open from nothing as it starts, sweeps like the main line and folds away after
@@ -516,9 +516,15 @@ fn sung_words<'a>(
         // with readings each wrapped line keeps a row under it, so the words move up to the top of their line and the room is all below
         let shift = readings.as_ref().map_or(0.0, Readings::shift);
         let line_pitch = if readings.is_some() { size * style.line_height } else { size * 1.2 };
+        let wide = if several_colors() {
+            let dpi = p.scene.scale();
+            p.text.layout(&text_owned, style, dpi).width
+        } else {
+            0.0
+        };
         let look = |g: &GlyphAt| {
             let l = glyph_look(&text_owned, &frame, size, g);
-            GlyphLook { dy: l.dy - shift, ..l }
+            graded(GlyphLook { dy: l.dy - shift, ..l }, g, wide)
         };
         let bloom_val = (BLOOM_STRENGTH * frame.glow * frame.wave_amplitude).clamp(0.0, BLOOM_STRENGTH);
         let rest_val = if glow { REST_GLOW * frame.wave_amplitude } else { 0.0 };
@@ -616,7 +622,9 @@ fn read_line<'a>(shown: Cow<'a, str>, style: crate::gfx::TextStyle, rd: Readings
     text_paint(shown, style, move |p, rect, style| {
         let shift = rd.shift();
         let color = style.color;
-        p.scene.text_glyphs(p.text, &owned, rect.x, rect.y, style, |_| GlyphLook { dy: -shift, ..GlyphLook::plain(color) });
+        let dpi = p.scene.scale();
+        let width = p.text.layout(&owned, style, dpi).width;
+        p.scene.text_glyphs(p.text, &owned, rect.x, rect.y, style, |g| graded(GlyphLook { dy: -shift, ..GlyphLook::plain(color) }, g, width));
         draw_readings(p, &owned, rect, style, &rd, |_, _| 0.0);
     })
 }
@@ -903,17 +911,40 @@ fn foreign_script(text: &str) -> bool {
 
 // el estilo elegido en Ajustes → Lyrics
 static FACE: AtomicU8 = AtomicU8::new(0);
-static NEON: AtomicBool = AtomicBool::new(false);
+// 0 sin neón, 1 cian, 2 un color de la canción, 3 varios colores de la canción
+static NEON: AtomicU8 = AtomicU8::new(0);
+// los tres colores de la carátula que suena, como 0x00RRGGBB
+static SONG: [AtomicU32; 3] = [AtomicU32::new(0x39F6FF), AtomicU32::new(0x39F6FF), AtomicU32::new(0x39F6FF)];
 
 pub(crate) fn apply_style(settings: &mochy_core::library::AppSettings) {
     use super::settings_prefs::{pref_bool, pref_f32};
     let fonts = pref_bool(settings, &["lyricsStyle", "fonts"], false);
     let face = if fonts { pref_f32(settings, &["lyricsStyle", "face"], 1.0) as u8 } else { 0 };
     FACE.store(face, Ordering::Relaxed);
-    NEON.store(pref_bool(settings, &["lyricsStyle", "neon"], false), Ordering::Relaxed);
+    NEON.store(neon_mode(settings), Ordering::Relaxed);
 }
 
-fn face() -> u8 {
+pub(crate) fn neon_mode(settings: &mochy_core::library::AppSettings) -> u8 {
+    use super::settings_prefs::{pref_bool, pref_str};
+    if !pref_bool(settings, &["lyricsStyle", "neon"], false) {
+        return 0;
+    }
+    match pref_str(settings, &["lyricsStyle", "neonColor"], "cian") {
+        "song" => 2,
+        "multi" => 3,
+        _ => 1,
+    }
+}
+
+// los colores de la carátula que suena, a partir de su rejilla; sin carátula todavía, cian
+pub(crate) fn set_song_colors(cells: Option<&[crate::neon::Rgb]>) {
+    let tones = cells.map_or([crate::neon::CYAN; 3], crate::neon::palette);
+    for (slot, c) in SONG.iter().zip(tones) {
+        slot.store(((c[0] as u32) << 16) | ((c[1] as u32) << 8) | c[2] as u32, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn face() -> u8 {
     FACE.load(Ordering::Relaxed)
 }
 
@@ -922,11 +953,48 @@ fn faced(mut style: crate::gfx::TextStyle) -> crate::gfx::TextStyle {
     style
 }
 
-// blanco, o cian neón si está encendido
+// blanco, o el neón elegido si está encendido
 fn ink() -> Color {
-    if NEON.load(Ordering::Relaxed) {
-        Color::hex(0x39f6ff)
-    } else {
-        Color::WHITE
+    match NEON.load(Ordering::Relaxed) {
+        0 => Color::WHITE,
+        1 => Color::hex(0x39f6ff),
+        _ => Color::hex(SONG[0].load(Ordering::Relaxed)),
     }
+}
+
+fn several_colors() -> bool {
+    NEON.load(Ordering::Relaxed) == 3
+}
+
+// con varios colores, el que toca en ese punto de la línea (0 a la izquierda, 1 a la derecha)
+fn ink_at(t: f32) -> Color {
+    let tones = std::array::from_fn(|i| {
+        let v = SONG[i].load(Ordering::Relaxed);
+        [(v >> 16) as f32, ((v >> 8) & 255) as f32, (v & 255) as f32]
+    });
+    let c = crate::neon::blend(tones, t);
+    Color::rgba(c[0] / 255.0, c[1] / 255.0, c[2] / 255.0, 1.0)
+}
+
+// pasa una letra al color del degradado que le toca, sin cambiar su transparencia
+fn graded(look: GlyphLook, g: &GlyphAt, width: f32) -> GlyphLook {
+    if !several_colors() {
+        return look;
+    }
+    let tone = ink_at((g.left + g.advance * 0.5) / width.max(1.0));
+    GlyphLook { color: tone.with_alpha(look.color.a), sweep: look.sweep.map(|(from, to, c)| (from, to, tone.with_alpha(c.a))), ..look }
+}
+
+// una línea que no se está cantando; solo con varios colores necesita pintarse letra por letra
+fn still_line<'a>(shown: Cow<'a, str>, style: crate::gfx::TextStyle) -> El<'a> {
+    if !several_colors() {
+        return text(shown, style);
+    }
+    let owned = shown.to_string();
+    text_paint(shown, style, move |p, rect, style| {
+        let dpi = p.scene.scale();
+        let width = p.text.layout(&owned, style, dpi).width;
+        let alpha = style.color.a;
+        p.scene.text_glyphs(p.text, &owned, rect.x, rect.y, style, |g| graded(GlyphLook::plain(Color::WHITE.with_alpha(alpha)), g, width));
+    })
 }

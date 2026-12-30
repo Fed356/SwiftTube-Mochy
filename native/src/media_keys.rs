@@ -47,6 +47,9 @@ pub enum MediaKey {
     NoticeNext,
     // la barra de la ventanita: a qué parte de la canción saltar, de 0 a 1
     NoticeSeek(f64),
+    // lo elegido en el menú del overlay de letras, para guardarlo en los ajustes
+    OverlayLock(bool),
+    OverlayClose,
 }
 
 // el código virtual de windows de cada tecla

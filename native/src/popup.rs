@@ -163,7 +163,7 @@ fn layout(scale: f32, simple: bool) -> Layout {
     }
 }
 
-type Rgb = [f32; 3];
+pub(crate) type Rgb = [f32; 3];
 
 fn luma(c: Rgb) -> f32 {
     c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114
@@ -210,7 +210,7 @@ fn blur_line(src: &[Rgb], dst: &mut [Rgb], start: usize, step: usize, len: usize
     }
 }
 
-fn blur(pixels: &mut Vec<Rgb>, width: usize, height: usize, radius: usize) {
+pub(crate) fn blur(pixels: &mut Vec<Rgb>, width: usize, height: usize, radius: usize) {
     if width == 0 || height == 0 {
         return;
     }

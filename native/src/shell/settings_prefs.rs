@@ -23,17 +23,19 @@ pub(crate) enum Category {
     // SwiftTube: va al final para no mover el número de las demás secciones
     Notifications,
     Lyrics,
+    Overlay,
 }
 
 impl Category {
     // SwiftTube: sin Módulos, Perfiles ni Experimental
-    pub(crate) const ALL: [Category; 12] = [
+    pub(crate) const ALL: [Category; 13] = [
         Category::AudioLab,
         Category::Playback,
         Category::NowPlaying,
         Category::Behavior,
         Category::Notifications,
         Category::Lyrics,
+        Category::Overlay,
         Category::Appearance,
         Category::Integrations,
         Category::Storage,
@@ -59,6 +61,7 @@ impl Category {
             Self::Experimental => "Experimental",
             Self::Notifications => "Notificaciones",
             Self::Lyrics => "Lyrics",
+            Self::Overlay => "Overlay de letras",
         }
     }
 
@@ -79,6 +82,7 @@ impl Category {
             Self::Experimental => "flask",
             Self::Notifications => "radio",
             Self::Lyrics => "radio",
+            Self::Overlay => "winMax",
         }
     }
 
@@ -131,6 +135,8 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Video de YouTube de fondo", keywords: "youtube video music video cover mv", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Desenfoque por distancia", keywords: "lyrics blur", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Brillo en alta calidad", keywords: "glow bloom lyrics", cat: Category::NowPlaying, sub: None },
+    SearchEntry { title: "Color del neón", keywords: "neon lyrics letras color cancion varios cian", cat: Category::Lyrics, sub: None },
+    SearchEntry { title: "Overlay de letras", keywords: "overlay lyrics escritorio flotante transparencia posicion bloquear", cat: Category::Overlay, sub: None },
     SearchEntry { title: "Ahorro de datos", keywords: "bandwidth low", cat: Category::Behavior, sub: None },
     SearchEntry { title: "Ahorro en segundo plano", keywords: "background ram memory battery sleep light low power", cat: Category::Behavior, sub: None },
     SearchEntry { title: "Mascota", keywords: "mascota pet gif personaje escritorio flotante bloquear", cat: Category::Behavior, sub: None },
@@ -415,6 +421,24 @@ pub(crate) fn rounded_popup_enabled(s: &AppSettings) -> bool {
 // la barra de tiempo con efecto de ola, en el mini reproductor y en la ventanita
 pub(crate) fn wave_bar_enabled(s: &AppSettings) -> bool {
     pref_bool(s, &["notifications", "wave"], true)
+}
+
+// el overlay de letras en el escritorio
+pub(crate) fn overlay_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["overlay", "enabled"], false)
+}
+
+pub(crate) fn overlay_locked(s: &AppSettings) -> bool {
+    pref_bool(s, &["overlay", "locked"], false)
+}
+
+// cuánto se ve a través del fondo y de las letras, en %
+pub(crate) fn overlay_transparency(s: &AppSettings) -> f32 {
+    pref_f32(s, &["overlay", "transparency"], 15.0).clamp(0.0, 100.0)
+}
+
+pub(crate) fn overlay_text_transparency(s: &AppSettings) -> f32 {
+    pref_f32(s, &["overlay", "textTransparency"], 0.0).clamp(0.0, 80.0)
 }
 
 pub(crate) fn search_matches(query: &str) -> Vec<&'static SearchEntry> {

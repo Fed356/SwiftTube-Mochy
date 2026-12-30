@@ -29,6 +29,9 @@ pub use runtime::{RuntimeShader, ShaderEffect};
 pub use scene::{Backdrop, BackdropBlur, Edge, Fill, Glow, GlowMode, GlyphAt, GlyphLook, Layer, Mask, Scene};
 #[allow(unused_imports)]
 pub use text::{Align, TextStyle, TextSystem, Weight};
+// los archivos de las tipografías de las letras, que el overlay de Windows registra por su cuenta
+#[cfg(windows)]
+pub(crate) use text::LYRIC_FONTS;
 pub(crate) use text::Laid;
 
 #[cfg(test)]

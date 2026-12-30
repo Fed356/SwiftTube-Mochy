@@ -103,21 +103,7 @@ fn save_icon() -> Option<std::path::PathBuf> {
 // el aviso solo acepta imágenes guardadas en disco, así que la carátula se baja y se guarda como png
 #[cfg(target_os = "windows")]
 fn save_cover(url: &str, generation: u64) -> Option<std::path::PathBuf> {
-    let bytes = if url.starts_with("http") {
-        // las carátulas de google vienen pequeñas: se pide una más grande
-        let url = match url.rfind("=w") {
-            Some(cut) if url.contains("googleusercontent.com") || url.contains("ggpht.com") => format!("{}=w544-h544-l90-rj", &url[..cut]),
-            _ => url.to_string(),
-        };
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-        rt.block_on(async {
-            let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build().ok()?;
-            let response = client.get(url).send().await.ok()?.error_for_status().ok()?;
-            response.bytes().await.ok().map(|b| b.to_vec())
-        })?
-    } else {
-        std::fs::read(url.trim_start_matches("file://")).ok()?
-    };
+    let bytes = cover_bytes(url)?;
     let dir = std::env::temp_dir().join("swifttube-aviso");
     std::fs::create_dir_all(&dir).ok()?;
     // un archivo por aviso, para que el aviso viejo no cambie de carátula cuando se guarda la nueva
@@ -133,6 +119,27 @@ fn save_cover(url: &str, generation: u64) -> Option<std::path::PathBuf> {
         }
     }
     Some(path)
+}
+
+// la carátula tal como viene, de internet o del disco (la usa también el overlay de letras)
+#[cfg(target_os = "windows")]
+pub(crate) fn cover_bytes(url: &str) -> Option<Vec<u8>> {
+    let bytes = if url.starts_with("http") {
+        // las carátulas de google vienen pequeñas: se pide una más grande
+        let url = match url.rfind("=w") {
+            Some(cut) if url.contains("googleusercontent.com") || url.contains("ggpht.com") => format!("{}=w544-h544-l90-rj", &url[..cut]),
+            _ => url.to_string(),
+        };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        rt.block_on(async {
+            let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build().ok()?;
+            let response = client.get(url).send().await.ok()?.error_for_status().ok()?;
+            response.bytes().await.ok().map(|b| b.to_vec())
+        })?
+    } else {
+        std::fs::read(url.trim_start_matches("file://")).ok()?
+    };
+    Some(bytes)
 }
 
 // 83.4 segundos -> "01:23"

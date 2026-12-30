@@ -613,7 +613,7 @@ fn layout_key(text: &str, style: &TextStyle, scale: f32) -> u64 {
     h ^ (h >> 32)
 }
 
-static LYRIC_FONTS: [&[u8]; 5] = [
+pub static LYRIC_FONTS: [&[u8]; 5] = [
     include_bytes!("../../assets/fonts/PressStart2P-Regular.ttf"),
     include_bytes!("../../assets/fonts/Kalam-Regular.ttf"),
     include_bytes!("../../assets/fonts/Poppins-SemiBold.ttf"),
