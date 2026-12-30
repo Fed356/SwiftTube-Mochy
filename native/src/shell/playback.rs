@@ -358,6 +358,9 @@ impl Shell {
             self.backend.record_listen(done, started, heard);
         }
         self.integrations.song_started(&song, self.clock_at);
+        // SwiftTube: otra tipografía y otra animación, por si está encendido el modo aleatorio
+        super::lyrics::shuffle();
+        super::lyrics::apply_style(&self.settings);
         // SwiftTube: la notificación del panel se actualiza con cada canción nueva; si además no puedes ver la
         // ventana (minimizada, en la bandeja o tapada), salta como ventanita. Todo se apaga en Ajustes → Notificaciones
         if super::settings_prefs::notifications_enabled(&self.settings) {
@@ -376,7 +379,9 @@ impl Shell {
             #[cfg(windows)]
             crate::popup::set_rounded(super::settings_prefs::rounded_popup_enabled(&self.settings));
             #[cfg(windows)]
-            crate::popup::set_animation(if super::settings_prefs::notifications_animation_enabled(&self.settings) {
+            crate::popup::set_animation(if super::lyrics::random_enabled(&self.settings) {
+                super::lyrics::random_anim()
+            } else if super::settings_prefs::notifications_animation_enabled(&self.settings) {
                 match super::settings_prefs::notifications_animation_style(&self.settings) {
                     "deslizar" => 2,
                     "espiral" => 3,

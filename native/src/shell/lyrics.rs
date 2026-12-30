@@ -916,10 +916,34 @@ static NEON: AtomicU8 = AtomicU8::new(0);
 // los tres colores de la carátula que suena, como 0x00RRGGBB
 static SONG: [AtomicU32; 3] = [AtomicU32::new(0x39F6FF), AtomicU32::new(0x39F6FF), AtomicU32::new(0x39F6FF)];
 
+// la tipografía y la animación que salieron sorteadas para la canción que suena, de 1 a 5
+static DRAWN_FACE: AtomicU8 = AtomicU8::new(1);
+static DRAWN_ANIM: AtomicU8 = AtomicU8::new(1);
+
+pub(crate) fn random_enabled(settings: &mochy_core::library::AppSettings) -> bool {
+    super::settings_prefs::pref_bool(settings, &["lyricsStyle", "random"], false)
+}
+
+// se llama con cada canción nueva: sortea otra tipografía y otra animación, sin repetir las de la anterior
+pub(crate) fn shuffle() {
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    // los relojes suelen avanzar de 100 en 100 ns, así que se revuelven los bits
+    let mixed = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    for (slot, bits) in [(&DRAWN_FACE, mixed >> 32), (&DRAWN_ANIM, mixed >> 48)] {
+        let old = slot.load(Ordering::Relaxed);
+        slot.store((old - 1 + 1 + (bits % 4) as u8) % 5 + 1, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn random_anim() -> u8 {
+    DRAWN_ANIM.load(Ordering::Relaxed)
+}
+
 pub(crate) fn apply_style(settings: &mochy_core::library::AppSettings) {
     use super::settings_prefs::{pref_bool, pref_f32};
     let fonts = pref_bool(settings, &["lyricsStyle", "fonts"], false);
     let face = if fonts { pref_f32(settings, &["lyricsStyle", "face"], 1.0) as u8 } else { 0 };
+    let face = if random_enabled(settings) { DRAWN_FACE.load(Ordering::Relaxed) } else { face };
     FACE.store(face, Ordering::Relaxed);
     NEON.store(neon_mode(settings), Ordering::Relaxed);
 }

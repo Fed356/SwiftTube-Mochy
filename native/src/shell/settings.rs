@@ -1137,7 +1137,23 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
     let style = notifications_animation_style(&shell.settings).to_string();
     // en Windows cada animación lleva su vista previa: quieta, y en movimiento al pasar el cursor por encima
     let mut hover_index: Option<usize> = None;
-    let mut styles = row().gap(10.0).px(14.0).py(10.0);
+    // las vistas van en un carrusel horizontal, que se mueve con las flechas o deslizando de lado
+    let strip = id("nt-styles");
+    let (back, forward) = (id("nt-styles-back"), id("nt-styles-next"));
+    if ui.clicked(back) {
+        ui.nudge_scroll(strip, -344.0);
+    }
+    if ui.clicked(forward) {
+        ui.nudge_scroll(strip, 344.0);
+    }
+    let arrows = row()
+        .w_full()
+        .center()
+        .gap(10.0)
+        .py(6.0)
+        .child(action_pill(ui, back, "‹ Anterior", false, false))
+        .child(action_pill(ui, forward, "Siguiente ›", false, false));
+    let mut styles = row().w_full().scroll_x(strip).gap(10.0).px(14.0).py(10.0);
     for (i, (key, label)) in [("libro", "Libro"), ("deslizar", "Deslizar abajo"), ("espiral", "Espiral"), ("temblor", "Temblor y polvo"), ("pescar", "Pescador")].into_iter().enumerate() {
         let me = id_at("nt-style", i);
         let picture_id = id_at("nt-preview", i);
@@ -1213,7 +1229,7 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
             .child(r_round)
             .child_if(cfg!(windows), row_divider)
             .child_if(cfg!(windows), || r_anim)
-            .child_if(cfg!(windows) && animated, || styles.wrap()),
+            .child_if(cfg!(windows) && animated, || col().w_full().child(styles).child(arrows)),
     )
 }
 
@@ -1248,6 +1264,15 @@ fn render_lyrics_style<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> 
     }
     let mut group = card_group().child(r_neon).child_if(neon, || tones.wrap()).child(row_divider()).child(r_fonts);
 
+    let random = crate::shell::lyrics::random_enabled(&shell.settings);
+    let random_note = ("En cada canción cambia la tipografía y la animación de la ventanita", TEXT_SECONDARY);
+    let (r_random, flip_random) = toggle_row_note(ui, id("ly-random"), None, "Estilo aleatorio por canción", random_note, random);
+    if flip_random {
+        set_pref(&mut shell.settings, &["lyricsStyle", "random"], serde_json::json!(!random));
+        *dirty = true;
+    }
+    group = group.child(row_divider()).child(r_random);
+
     // cada fila se dibuja con su propia letra como muestra
     let names = ["Minecraft", "Handwritten", "Sans-serif", "Bebas Neue", "Dibujo"];
     for (i, name) in names.iter().enumerate() {
@@ -1257,9 +1282,11 @@ fn render_lyrics_style<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> 
             // elegir una tipografía también enciende el interruptor
             set_pref(&mut shell.settings, &["lyricsStyle", "face"], serde_json::json!(n));
             set_pref(&mut shell.settings, &["lyricsStyle", "fonts"], serde_json::json!(true));
+            // y apaga el modo aleatorio
+            set_pref(&mut shell.settings, &["lyricsStyle", "random"], serde_json::json!(false));
             *dirty = true;
         }
-        let chosen = fonts && face == n;
+        let chosen = !random && fonts && face == n;
         let h = hover(ui, me);
         let mut sample = bold(if n == 1 { 15.0 } else { 22.0 }, TEXT);
         sample.face = n;
