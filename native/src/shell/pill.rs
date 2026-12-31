@@ -3,11 +3,21 @@
 use super::{Metrics, PaneTab, Shell};
 use crate::gfx::{Color, Rect, Scene, TextSystem};
 use crate::theme::{font, GLASS_BLUR, GLASS_SATURATION, GLASS_TINT, SURFACE, SWITCH_ON, TEXT, TEXT_SECONDARY};
-use crate::ui::{col, div, icon, id, image, row, text, El, Id, Ui};
+use crate::ui::{col, div, icon, id, image, paint, row, text, El, Id, Painter, Ui};
 use crate::transport::{play_glyph, skip_glyph};
 use crate::widgets::{bounce, hover};
 
 pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut TextSystem, main: Rect, m: &Metrics) {
+    // con un panel o los ajustes encima, deslizar ahí debe seguir desplazando la lista
+    let free = !shell.settings_ui.open && !shell.sheet.is_open();
+    if shell.pill_hidden {
+        folded(shell, ui, scene, text_system, main, m, free);
+        return;
+    }
+    if free {
+        ui.swipeable(id("pill-body"));
+    }
+    let shown = 1.0 - ui.flag(id("pill-folding"), false, 0.22);
     let (height, button, play) = if m.compact { (54.0, 26.0, 28.0) } else { (60.0, 30.0, 32.0) };
     let song = shell.current.clone();
     let cover = song.as_ref().and_then(|s| shell.covers(scene.scale()).get(&s.thumbnail, 30.0, 30.0));
@@ -136,17 +146,78 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         .child(div().size(1.0, 18.0).no_shrink().margin(0.0, 3.0, 0.0, 3.0).bg(Color::WHITE.with_alpha(0.16)))
         .child(modes)
         .child(volume)
+        .child(fold_button(ui))
         .child(wave)
         .child(progress);
 
+    let pill = pill.opacity(shown).offset(0.0, -14.0 * (1.0 - shown));
     // narrow windows keep the pill clear of the traffic lights, corner nav and custom window buttons
-    let (left, right) = match (m.compact, shell.mac || crate::system::MOBILE) {
+    let (left, right) = sides(shell, m);
+    let bar = row().w_full().justify_center().pad(0.0, right, 0.0, left).child(pill);
+    ui.render(scene, text_system, bar, Rect::new(main.x, 24.0, main.w, height));
+}
+
+fn sides(shell: &Shell, m: &Metrics) -> (f32, f32) {
+    match (m.compact, shell.mac || crate::system::MOBILE) {
         (true, true) => (96.0, 16.0),
         (true, false) => (58.0, 124.0),
         _ => (24.0, 24.0),
+    }
+}
+
+// el botón para guardar el panel: una cápsula delgada de pie junto al volumen, con una zona de toque algo más ancha
+fn fold_button<'a>(ui: &mut Ui) -> El<'a> {
+    let me = id("pill-fold");
+    let lit = hover(ui, me);
+    let press = bounce(ui, me, 1.0, 0.88);
+    let arrow = paint(move |p: &mut Painter<'_>, r: Rect| {
+        let (cx, cy) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+        // una punta hacia arriba dibujada con puntitos
+        for i in 0..=10 {
+            let t = i as f32 / 10.0;
+            let x = cx - 3.5 + 7.0 * t;
+            let y = cy + 2.0 - 4.0 * (1.0 - (2.0 * t - 1.0).abs());
+            p.scene.fill(Rect::new(x - 0.9, y - 0.9, 1.8, 1.8), 0.9, Color::WHITE.with_alpha(0.9));
+        }
+    });
+    let capsule = div().absolute(Some(2.0), None, None, Some(4.0)).size(14.0, 30.0).radius(7.0).bg(Color::WHITE.with_alpha(0.12 + 0.1 * lit)).child(arrow.w_full().h_full());
+    div().id(me).size(22.0, 34.0).no_shrink().scale(press).child(capsule)
+}
+
+// el panel guardado: solo la barra de avance, con la ola por debajo
+fn folded(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut TextSystem, main: Rect, m: &Metrics, free: bool) {
+    let duration = shell.duration();
+    let progress = if duration > 0.0 { (shell.position() / duration) as f32 } else { 0.0 };
+    let area = id("pill-folded");
+    if free {
+        ui.swipeable(area);
+    }
+    let shown = ui.flag(id("pill-folding"), true, 0.22);
+    let thick = 3.5;
+    let wave_on = super::settings_prefs::wave_bar_enabled(&shell.settings);
+    let amp = ui.flag(id("pill-wave"), wave_on && shell.playing(), 0.5);
+    let wave_time = if super::settings_prefs::animations_enabled(&shell.settings) { ui.time() } else { 0.0 };
+    // la línea queda a 14 del borde de arriba y la ola empieza ahí mismo
+    let wave = div()
+        .absolute(Some(14.0), Some(18.0), None, Some(18.0))
+        .h(thick * 0.5 + 16.0)
+        .child(super::seekbar::wave_below(progress, thick, amp, wave_time).w_full().h_full());
+    let line = if super::seekbar::themed() {
+        super::seekbar::bar(progress, shell.loaded_fraction(), thick, 18.0).w_full().h_full()
+    } else {
+        div().w_full().h_full().child(
+            div().absolute(Some(12.0 - thick * 0.5), Some(0.0), None, Some(0.0)).h(thick).radius(thick * 0.5).bg(Color::WHITE.with_alpha(0.2)).clip().child(
+                div().absolute(Some(0.0), None, Some(0.0), Some(0.0)).w_pct(progress.clamp(0.0, 1.0)).bg(Color::WHITE),
+            ),
+        )
     };
-    let bar = row().w_full().justify_center().pad(0.0, right, 0.0, left).child(pill);
-    ui.render(scene, text_system, bar, Rect::new(main.x, 24.0, main.w, height));
+    let seek = div().id(id("pill-seek")).absolute(Some(2.0), Some(18.0), None, Some(18.0)).h(24.0).child(line);
+    // el mismo ancho que tenía el panel
+    let width = shell.pill_rect.map_or(460.0, |r| r.w);
+    let holder = div().id(area).w(width).h(44.0).child(wave).child(seek).opacity(shown);
+    let (left, right) = sides(shell, m);
+    let bar = row().w_full().justify_center().pad(0.0, right, 0.0, left).child(holder);
+    ui.render(scene, text_system, bar, Rect::new(main.x, 24.0, main.w, 44.0));
 }
 
 // shuffle, repeat and the pane buttons, a dot under the ones that are on and a filled disc for the open pane

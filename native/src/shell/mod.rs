@@ -175,6 +175,10 @@ pub struct Shell {
     pill_rect: Option<Rect>,
     // el dedo agarró la perilla de la barra de arriba y la está arrastrando
     pill_grab: bool,
+    // el panel de arriba está guardado y solo queda la barra de avance
+    pill_hidden: bool,
+    // este arrastre ya guardó o sacó el panel
+    pill_swiped: bool,
     // the queue as it was before shuffle, so turning shuffle off puts it back
     unshuffled: Option<Vec<SongItem>>,
     // an album or playlist page open over the tab, its closing copy while shrinking back, and the card rect it grew from
@@ -382,6 +386,8 @@ impl Shell {
             full_progress: None,
             pill_rect: None,
             pill_grab: false,
+            pill_hidden: false,
+            pill_swiped: false,
             unshuffled: None,
             route: None,
             closing_route: None,
@@ -1762,7 +1768,9 @@ impl Shell {
             if ui.input.pressed && held && duration > 0.0 {
                 if let (Some(r), Some((x, _))) = (rect, ui.input.press_at) {
                     let knob = r.x + r.w * (self.position() / duration).clamp(0.0, 1.0) as f32;
-                    self.pill_grab = (x - knob).abs() <= 28.0;
+                    // si el dedo salió más en vertical que en horizontal, es el gesto del panel y no la perilla
+                    let sideways = ui.input.pointer.is_some_and(|(px, py)| ui.input.press_at.is_some_and(|(sx, sy)| (px - sx).abs() >= (py - sy).abs()));
+                    self.pill_grab = sideways && (x - knob).abs() <= 28.0;
                 }
             }
             if !held {
@@ -1780,6 +1788,34 @@ impl Shell {
                 let at = ((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0) as f64;
                 self.seek(at * self.duration());
             }
+        }
+        // el panel se guarda con su botón o deslizándolo hacia arriba, y vuelve deslizando la barra hacia abajo
+        // o tocando la línea lejos de la perilla
+        if ui.clicked(id("pill-fold")) {
+            self.pill_hidden = true;
+        }
+        if self.pill_hidden && ui.clicked(seek) && cfg!(target_os = "android") && seekbar::themed() {
+            let duration = self.duration();
+            if let (Some(r), Some((x, _))) = (ui.rect(seek), ui.input.pointer) {
+                let done = if duration > 0.0 { (self.position() / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+                if (x - (r.x + r.w * done)).abs() > 28.0 {
+                    self.pill_hidden = false;
+                }
+            }
+        }
+        if ui.input.down || ui.input.released {
+            let zone = if self.pill_hidden { id("pill-folded") } else { id("pill-body") };
+            if let (false, false, Some(r), Some((sx, sy)), Some((x, y))) = (self.pill_grab, self.pill_swiped, ui.rect(zone), ui.input.press_at, ui.input.pointer) {
+                let (dx, dy) = (x - sx, y - sy);
+                // hacia arriba cuando está a la vista y hacia abajo cuando está guardado
+                let right_way = if self.pill_hidden { dy > 14.0 } else { dy < -18.0 };
+                if r.contains(sx, sy) && right_way && dy.abs() > dx.abs() {
+                    self.pill_hidden = !self.pill_hidden;
+                    self.pill_swiped = true;
+                }
+            }
+        } else {
+            self.pill_swiped = false;
         }
         if let Some(i) = (0..self.queue.len()).find(|i| ui.clicked(id_at("queue-row", *i))) {
             self.play_queued(i);

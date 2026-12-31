@@ -151,6 +151,15 @@ pub(crate) fn bar<'a>(progress: f32, loaded: f32, thick: f32, knob: f32) -> El<'
 
 // la ola que sube sobre lo ya reproducido. La caja termina en el centro de la línea; `amp` va de 0 (plana) a 1
 pub(crate) fn wave<'a>(progress: f32, thick: f32, amp: f32, time: f32) -> El<'a> {
+    wave_side(progress, thick, amp, time, false)
+}
+
+// la misma ola colgando por debajo de la línea, para el panel guardado. La caja empieza en el centro de la línea
+pub(crate) fn wave_below<'a>(progress: f32, thick: f32, amp: f32, time: f32) -> El<'a> {
+    wave_side(progress, thick, amp, time, true)
+}
+
+fn wave_side<'a>(progress: f32, thick: f32, amp: f32, time: f32, below: bool) -> El<'a> {
     let progress = progress.clamp(0.0, 1.0);
     let color = match current_skin() {
         Skin::Miku => Color::hex(0x4ff0ff),
@@ -171,7 +180,7 @@ pub(crate) fn wave<'a>(progress: f32, thick: f32, amp: f32, time: f32) -> El<'a>
         let s = p.scene.scale().max(1.0);
         let x0 = (r.x * s).round();
         let columns = (w * s).floor() as usize;
-        let base = ((r.y + r.h - thick * 0.5) * s).round();
+        let base = ((if below { r.y + thick * 0.5 } else { r.y + r.h - thick * 0.5 }) * s).round();
         // al principio de la canción la ola es pequeña, porque casi no hay línea
         let rise = (r.h - thick * 0.5) * s * amp * (w / 60.0).min(1.0);
         for (phase, alpha) in [(2.4, 0.38), (0.0, 0.9)] {
@@ -181,6 +190,18 @@ pub(crate) fn wave<'a>(progress: f32, thick: f32, amp: f32, time: f32) -> El<'a>
                     continue;
                 }
                 let x = (x0 + i as f32) / s;
+                if below {
+                    let bottom = base + h;
+                    let solid = bottom.floor();
+                    if solid > base {
+                        p.scene.fill(Rect::new(x, base / s, 1.0 / s, (solid - base) / s), 0.0, color.with_alpha(alpha));
+                    }
+                    let part = bottom - solid;
+                    if part > 0.02 {
+                        p.scene.fill(Rect::new(x, solid / s, 1.0 / s, 1.0 / s), 0.0, color.with_alpha(alpha * part));
+                    }
+                    continue;
+                }
                 let top = base - h;
                 let solid = top.ceil();
                 if solid < base {
