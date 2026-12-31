@@ -101,6 +101,8 @@ pub struct Ui {
     active: Option<Id>,
     clicked: Option<Id>,
     focused: Option<Id>,
+    // se tocó un campo de texto en este fotograma y el teclado del teléfono debe salir aunque ya tuviera el foco
+    keyboard_asked: bool,
     // what a right click landed on this frame
     context: Option<Id>,
     // a sideways two finger swipe nothing else took, how far it's gone, when it last moved, and whether it already went back
@@ -142,6 +144,7 @@ impl Ui {
             active: None,
             clicked: None,
             focused: None,
+            keyboard_asked: false,
             context: None,
             swipe: 0.0,
             swipe_at: 0.0,
@@ -297,14 +300,20 @@ impl Ui {
         self.focused == Some(id)
     }
 
+    pub fn take_keyboard_request(&mut self) -> bool {
+        std::mem::take(&mut self.keyboard_asked)
+    }
+
     pub fn has_focus(&self) -> bool {
         self.focused.is_some()
     }
 
     // focus, typing, backspace, paste and enter for a one line text field, giving back whether it changed and whether it was submitted
     pub fn edit_text(&mut self, id: Id, value: &mut String, max_len: usize, digits_only: bool) -> (bool, bool) {
-        if self.active == Some(id) && self.input.pressed {
+        // un toque rápido con el dedo llega como clic (apretar y soltar en el mismo fotograma), así que también cuenta
+        if (self.active == Some(id) && self.input.pressed) || self.clicked == Some(id) {
             self.focused = Some(id);
+            self.keyboard_asked = true;
         }
         if self.focused != Some(id) {
             return (false, false);
