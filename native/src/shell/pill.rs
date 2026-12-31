@@ -113,7 +113,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
     // SwiftTube: en los temas con barrita propia va una línea con la perilla del tema (la caja sube un poco para que quepa)
     let progress = if super::seekbar::themed() {
         let fill = super::seekbar::bar(progress, shell.loaded_fraction(), thick, 18.0).w_full().h_full();
-        div().id(seek).absolute(None, Some(18.0), Some(4.0), Some(18.0)).h(20.0).child(fill)
+        div().id(seek).absolute(None, Some(18.0), Some(2.0), Some(18.0)).h(24.0).child(fill)
     } else {
         div().id(seek).absolute(None, Some(22.0), Some(7.0), Some(22.0)).h(8.0).child(rail)
     };

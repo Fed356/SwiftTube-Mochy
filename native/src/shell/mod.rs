@@ -173,6 +173,8 @@ pub struct Shell {
     pub full_progress: Option<f32>,
     // where the pill was last drawn, which is where the full player grows from
     pill_rect: Option<Rect>,
+    // el dedo agarró la perilla de la barra de arriba y la está arrastrando
+    pill_grab: bool,
     // the queue as it was before shuffle, so turning shuffle off puts it back
     unshuffled: Option<Vec<SongItem>>,
     // an album or playlist page open over the tab, its closing copy while shrinking back, and the card rect it grew from
@@ -379,6 +381,7 @@ impl Shell {
             clock_at: 0.0,
             full_progress: None,
             pill_rect: None,
+            pill_grab: false,
             unshuffled: None,
             route: None,
             closing_route: None,
@@ -1750,8 +1753,30 @@ impl Shell {
             self.next();
         }
         // the progress line along the pill's foot, a click there jumps to that point in the song
-        if ui.clicked(id("pill-seek")) {
-            if let (Some(r), Some((x, _))) = (ui.rect(id("pill-seek")), ui.input.pointer) {
+        // en el teléfono, con perilla, solo se adelanta arrastrándola: un toque de paso ya no salta la canción
+        let seek = id("pill-seek");
+        if cfg!(target_os = "android") && seekbar::themed() {
+            // se pregunta en cada fotograma, así la barra queda anotada como arrastrable antes de que llegue el dedo
+            let held = ui.dragging(seek);
+            let (rect, duration) = (ui.rect(seek), self.duration());
+            if ui.input.pressed && held && duration > 0.0 {
+                if let (Some(r), Some((x, _))) = (rect, ui.input.press_at) {
+                    let knob = r.x + r.w * (self.position() / duration).clamp(0.0, 1.0) as f32;
+                    self.pill_grab = (x - knob).abs() <= 28.0;
+                }
+            }
+            if !held {
+                self.pill_grab = false;
+            } else if self.pill_grab {
+                if let (Some(r), Some((x, _))) = (rect, ui.input.pointer) {
+                    let to = ((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0) as f64 * duration;
+                    if (to - self.position()).abs() > 0.25 {
+                        self.seek(to);
+                    }
+                }
+            }
+        } else if ui.clicked(seek) {
+            if let (Some(r), Some((x, _))) = (ui.rect(seek), ui.input.pointer) {
                 let at = ((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0) as f64;
                 self.seek(at * self.duration());
             }

@@ -430,25 +430,27 @@ fn content(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut 
 
     // the right side, big airy lyrics with romanisation, or the queue when it's toggled
     let swap = ui.flag(id("fp-queue-open"), shell.queue_open, if anim { 0.3 } else { 0.0 });
-    let lyric_x = w * LYRICS_FROM;
+    // en pantallas bajas (teléfono acostado) la letra empieza antes y la figura ocupa menos ancho, para que no se parta en una columna angosta
+    let low = h < 520.0;
+    let lyric_x = w * if low { 0.5 } else { LYRICS_FROM };
     let column = Rect::new(lyric_x, 0.0, (w - lyric_x - 20.0).max(200.0), h);
     // SwiftTube: la figura del tema vive en la esquina de arriba a la derecha, y la letra se estrecha y se
     // desvanece antes de llegar a ella para que nunca se crucen (Original no lleva bailarín)
     let dancer_on = super::settings_prefs::pref_bool(&shell.settings, &["appearance", "dancer"], true)
         && skin != crate::theme::Skin::Original;
     let dancer_h = (h * 0.21).clamp(100.0, 190.0);
-    let dancer_w = dancer_h * 1.3;
-    let dancer_area = Rect::new(w - dancer_w - 26.0, 54.0, dancer_w, dancer_h);
+    let dancer_w = dancer_h * if low { 0.8 } else { 1.3 };
+    let dancer_area = Rect::new(w - dancer_w - if low { 16.0 } else { 26.0 }, 54.0, dancer_w, dancer_h);
     let lyric_column = if dancer_on {
-        Rect::new(lyric_x, 0.0, (dancer_area.x - 16.0 - lyric_x).max(200.0), h)
+        Rect::new(lyric_x, 0.0, (dancer_area.x - if low { 8.0 } else { 16.0 } - lyric_x).max(200.0), h)
     } else {
         column
     };
     if swap < 0.999 {
         let scale_pref = (shell.settings.lyrics_size as f32).clamp(0.8, 1.35);
         // bigger editorial default size and generous line spacing toward the bottom, with wide right pad so 1.06x active scale + blur never clips
-        let size = ((w * 0.032).clamp(32.0, 56.0) * scale_pref).clamp(24.0, 68.0);
-        let pad_right = (size * 1.45).max(58.0);
+        let size = ((w * 0.032).clamp(if low { 28.0 } else { 32.0 }, 56.0) * scale_pref).clamp(24.0, 68.0);
+        let pad_right = if low { 24.0 } else { (size * 1.45).max(58.0) };
         let look = lyrics::LyricsLook {
             view: id("fp-lyrics"),
             size,
@@ -470,9 +472,9 @@ fn content(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut 
         lyrics::follow(ui, &look, &shell.lyrics, sung);
         let words = col().w_full().h_full().opacity(1.0 - swap).offset(0.0, -16.0 * swap).child(lyrics::view(ui, &shell.lyrics, sung, &look, now));
         if dancer_on {
-            // el borde derecho de la letra se funde en 90 px, así nada se corta de golpe junto a la figura
+            // el borde derecho de la letra se funde (90 px, o solo el margen en pantallas bajas), así nada se corta de golpe junto a la figura
             let edge = lyric_column.x + lyric_column.w;
-            scene.push_layer(Layer::new(lyric_column).mask(Mask::linear((edge - 90.0, 0.0), (edge, 0.0), 1.0, 0.0)));
+            scene.push_layer(Layer::new(lyric_column).mask(Mask::linear((edge - if low { pad_right } else { 90.0 }, 0.0), (edge, 0.0), 1.0, 0.0)));
             ui.render(scene, text_system, words, lyric_column);
             scene.pop_layer();
             let playing = shell.playing();
