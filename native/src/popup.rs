@@ -79,9 +79,10 @@ pub(crate) fn dnd_active() -> bool {
     if read >= 0 && level != 0 {
         return true;
     }
-    // la "hora de silencio" de siempre, por si el dato anterior no está
+    // la "hora de silencio" de windows (6), por si el dato anterior no está. Ojo: 5 es el estado normal, el de
+    // "se aceptan notificaciones"
     let mut busy = 0;
-    unsafe { SHQueryUserNotificationState(&mut busy) == 0 && busy == 5 }
+    unsafe { SHQueryUserNotificationState(&mut busy) == 0 && busy == 6 }
 }
 
 // windows avisa de que hay algo a pantalla completa (2), un juego (3) o una presentación (4)
