@@ -387,21 +387,40 @@ pub(crate) fn load_custom_file(name: &str) -> Option<Vec<u8>> {
     None
 }
 
-// la foto del final de la barra del panel de volumen: la de Personalización y, si no hay, la del tema
+// la foto de la esfera del panel de volumen: la misma que la perilla del reproductor. La de Personalización solo
+// vale en el tema personalizado, y el tema Original no lleva ninguna
 #[cfg(windows)]
-pub(crate) fn osd_photo(skin: Skin) -> Vec<u8> {
-    load_custom_file("custom_chibi").unwrap_or_else(|| {
-        let theme = match skin {
-            Skin::Mochy => KNOB_MOCHY,
-            Skin::Miku => KNOB_MIKU,
-            Skin::Nakano => KNOB_NAKANO,
-            Skin::Mai => CHIBI_MAI,
-            Skin::Marin => CHIBI_MARIN,
-            Skin::Ado => CHIBI_ADO,
-            Skin::Original | Skin::Custom => CHIBI_ORIGINAL,
-        };
-        theme.to_vec()
-    })
+pub(crate) fn osd_photo(skin: Skin) -> Option<Vec<u8>> {
+    let theme = match skin {
+        Skin::Mochy => KNOB_MOCHY,
+        Skin::Miku => KNOB_MIKU,
+        Skin::Nakano => KNOB_NAKANO,
+        Skin::Mai => CHIBI_MAI,
+        Skin::Marin => CHIBI_MARIN,
+        Skin::Ado => CHIBI_ADO,
+        Skin::Custom => return Some(load_custom_file("custom_chibi").unwrap_or_else(|| CHIBI_ORIGINAL.to_vec())),
+        Skin::Original => return None,
+    };
+    Some(theme.to_vec())
+}
+
+// el color del aro de esa esfera, de 0 a 255, el mismo que pinta seekbar::bar
+#[cfg(windows)]
+pub(crate) fn osd_ring(skin: Skin) -> [f32; 3] {
+    let hex: u32 = match skin {
+        Skin::Miku => 0x39c5bb,
+        Skin::Nakano => 0xf2a0b4,
+        Skin::Mai => 0x8a8f99,
+        Skin::Marin => 0xf2b038,
+        Skin::Ado => 0x1f7a90,
+        Skin::Custom => {
+            let c = crate::theme::custom_accent();
+            return [c.r * 255.0, c.g * 255.0, c.b * 255.0];
+        }
+        Skin::Original => 0xffffff,
+        Skin::Mochy => 0xd2b48c,
+    };
+    [(hex >> 16) as f32, ((hex >> 8) & 255) as f32, (hex & 255) as f32]
 }
 
 // descomprime y premultiplica; se puede llamar desde cualquier hilo

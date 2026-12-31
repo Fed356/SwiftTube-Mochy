@@ -722,6 +722,7 @@ impl Shell {
         // SwiftTube: el panel de volumen sabe qué suena
         let (title, artist, cover) = self.current.as_ref().map_or_else(Default::default, |s| (s.title.clone(), s.artist_names(), s.thumbnail.clone()));
         crate::volume_osd::set_song(title, artist, cover, self.playing());
+        crate::volume_osd::set_enabled(settings_prefs::volume_panel_enabled(&self.settings));
         let card = settings_prefs::overlay_enabled(&self.settings);
         let desk = settings_prefs::desktop_lyrics_enabled(&self.settings);
         if !card {
@@ -770,6 +771,7 @@ impl Shell {
                 locked: settings_prefs::desktop_lyrics_locked(&self.settings),
                 face: lyrics::face(),
                 neon: lyrics::neon_mode(&self.settings),
+                paused: settings_prefs::desktop_lyrics_paused(&self.settings),
                 words: settings_prefs::pref_str(&self.settings, &["lyricsStyle", "mode"], "linea") == "palabra",
             }));
         }

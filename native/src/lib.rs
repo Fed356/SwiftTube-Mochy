@@ -265,6 +265,10 @@ struct Finger {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        // SwiftTube: sin "raw input". Con él puesto (winit lo activa solo) windows deja de avisar al gancho del panel de
+        // volumen mientras la app tiene el foco, y salía el panel de windows. La app no lo usa para nada
+        #[cfg(windows)]
+        event_loop.listen_device_events(winit::event_loop::DeviceEvents::Never);
         if let Some(r) = &mut self.running {
             // android takes the drawing surface away while the app is in the background and hands a new one back here
             if let Err(e) = r.attach_surface() {

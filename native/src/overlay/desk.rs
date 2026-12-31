@@ -10,6 +10,8 @@ pub(crate) struct Config {
     pub neon: u8,
     // ilumina palabra por palabra en vez de la línea entera
     pub words: bool,
+    // quieta porque se pidió en Ajustes
+    pub paused: bool,
 }
 
 static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
@@ -76,6 +78,8 @@ struct State {
     sizing: Cell<Option<i32>>,
     ticks: Cell<u32>,
     menu_open: Cell<bool>,
+    // con qué candado se dibujó la última vez
+    lock_drawn: Cell<Option<bool>>,
 }
 
 impl State {
@@ -404,8 +408,10 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
                 if ticks % 6 == 0 && !state.menu_open.get() {
                     arrange(hwnd, &state.raised);
                 }
-                // en pausa mientras el escritorio no está al frente; solo se dibuja si acaba de cambiar de tamaño o de candado
-                if state.raised.get() == Some(true) || state.drawn.borrow().is_empty() {
+                // en pausa mientras el escritorio no está al frente o si se pausó en Ajustes; aun así se dibuja si acaba
+                // de cambiar de tamaño o de candado
+                let locked = state.lock_drawn.replace(Some(config.locked)) != Some(config.locked);
+                if (state.raised.get() == Some(true) && !config.paused) || locked || state.drawn.borrow().is_empty() {
                     draw(hwnd, state, config);
                 }
             }
@@ -456,6 +462,7 @@ fn run() {
             sizing: Cell::new(None),
             ticks: Cell::new(0),
             menu_open: Cell::new(false),
+            lock_drawn: Cell::new(None),
         });
     });
 

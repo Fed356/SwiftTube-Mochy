@@ -1,6 +1,6 @@
 // SwiftTube: el panel de volumen propio. Con la app abierta se queda con las teclas de volumen (así windows no
 // enseña el suyo), cambia el volumen del sistema y muestra la carátula, los controles y una barra con ola.
-// Se va con la animación 4, «Temblor y polvo».
+// Se va con la animación 4, «Temblor y polvo». Se apaga en Ajustes → Comportamiento.
 use crate::media_keys::{push, MediaKey};
 use crate::popup_anim::{self, Kind};
 use std::ffi::c_void;
@@ -28,6 +28,12 @@ static INFO: Mutex<Info> = Mutex::new(Info { title: String::new(), artist: Strin
 static COVER: Mutex<Option<(String, Vec<u8>)>> = Mutex::new(None);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static READY: AtomicBool = AtomicBool::new(false);
+// el interruptor de Ajustes; apagado, las teclas de volumen vuelven a ser de windows
+static ENABLED: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn set_enabled(on: bool) {
+    ENABLED.store(on, Ordering::SeqCst);
+}
 
 // la app cuenta aquí qué suena
 pub(crate) fn set_song(title: String, artist: String, url: String, playing: bool) {
@@ -248,7 +254,7 @@ unsafe fn set_mute(on: bool) {
 
 // las teclas de silencio, bajar y subir (0xAD a 0xAF) no llegan a windows
 unsafe extern "system" fn hook(code: i32, wparam: usize, lparam: isize) -> isize {
-    if code == 0 && READY.load(Ordering::Relaxed) {
+    if code == 0 && READY.load(Ordering::Relaxed) && ENABLED.load(Ordering::Relaxed) {
         let key = *(lparam as *const u32);
         if (0xAD..=0xAF).contains(&key) {
             if wparam == 0x100 || wparam == 0x104 {
@@ -363,6 +369,17 @@ fn load(bytes: &[u8], width: f32, height: f32) -> Option<image::RgbaImage> {
     Some(img.resize_to_fill(width.round().max(1.0) as u32, height.round().max(1.0) as u32, image::imageops::FilterType::Lanczos3).to_rgba8())
 }
 
+// el color que más destaca en la carátula
+fn cover_tint(bytes: &[u8]) -> Option<[f32; 3]> {
+    let cells: Vec<[f32; 3]> = load(bytes, 4.0, 4.0)?.pixels().map(|p| [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0]).collect();
+    Some(crate::neon::palette(&cells)[0])
+}
+
+// la foto de la esfera, la misma que la perilla del reproductor (el tema Original no lleva)
+fn knob_photo(side: f32) -> Option<image::RgbaImage> {
+    load(&crate::shell::skin::osd_photo(crate::theme::skin())?, side, side)
+}
+
 // pega una imagen recortada con esquinas redondas
 fn paste(c: &mut Canvas, img: &image::RgbaImage, left: f32, top: f32, radius: f32) {
     let r = (left, top, left + img.width() as f32, top + img.height() as f32);
@@ -403,6 +420,8 @@ struct View<'a> {
     fonts: [*mut c_void; 3],
     level: f32,
     muted: bool,
+    // el color de la portada, si ya bajó
+    tint: Option<[f32; 3]>,
     time: f32,
     scale: f32,
 }
@@ -461,7 +480,9 @@ unsafe fn render(shot: &mut Surface, view: &View, w: i32, h: i32) {
             let colors: [([f32; 3], f32, f32); 2] = if view.muted {
                 [([90.0, 90.0, 105.0], 2.0, 6.0), ([130.0, 130.0, 145.0], 0.0, 10.0)]
             } else {
-                [([15.0, 111.0, 192.0], 2.0, 6.0), ([30.0, 167.0, 255.0], 0.0, 10.0)]
+                let front = view.tint.unwrap_or([30.0, 167.0, 255.0]);
+                // la ola de atrás es el mismo color, más oscuro
+                [(front.map(|v| v * 0.6), 2.0, 6.0), (front, 0.0, 10.0)]
             };
             for (color, phase, depth) in colors {
                 c.shape(fill, color, 1.0, |x, y| {
@@ -474,6 +495,7 @@ unsafe fn render(shot: &mut Surface, view: &View, w: i32, h: i32) {
 
         // la foto al final de la ola, con su brillo
         let r = 31.0 * s;
+        let ring = crate::shell::skin::osd_ring(crate::theme::skin());
         let cx = end.clamp(track.0 + r * 0.6, track.2 - r * 0.6);
         let cy = (track.1 + track.3) / 2.0;
         for y in (cy - r - 16.0 * s) as i32..(cy + r + 16.0 * s) as i32 {
@@ -481,12 +503,12 @@ unsafe fn render(shot: &mut Surface, view: &View, w: i32, h: i32) {
                 let out = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy) - r;
                 if out > 0.0 {
                     let fade = (1.0 - out / (16.0 * s)).max(0.0);
-                    c.blend(x, y, [191.0, 230.0, 255.0], 0.6 * fade * fade);
+                    c.blend(x, y, ring, 0.6 * fade * fade);
                 }
             }
         }
         let area = (cx - r, cy - r, cx + r, cy + r);
-        c.shape(area, [255.0; 3], 1.0, |x, y| (x - cx).hypot(y - cy) - r);
+        c.shape(area, ring, 1.0, |x, y| (x - cx).hypot(y - cy) - r);
         if let Some(photo) = view.photo {
             let half = photo.width() as f32 / 2.0;
             paste(&mut c, photo, cx - half, cy - half, half);
@@ -509,6 +531,18 @@ unsafe fn render(shot: &mut Surface, view: &View, w: i32, h: i32) {
         let a = (0.5 - round_rect(x, y, whole, 32.0 * s)).clamp(0.0, 1.0);
         let v = |shift: u32| (((*p >> shift) & 255) as f32 * a).round() as u32;
         *p = (((a * 255.0).round() as u32) << 24) | (v(16) << 16) | (v(8) << 8) | v(0);
+    }
+}
+
+// el gancho del teclado y el bucle que windows necesita para llamarlo, mientras la app siga abierta
+unsafe fn watch_keys() {
+    if SetWindowsHookExW(13, hook, module(), 0).is_null() {
+        return;
+    }
+    READY.store(true, Ordering::Relaxed);
+    let mut msg: Msg = std::mem::zeroed();
+    while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+        DispatchMessageW(&msg);
     }
 }
 
@@ -549,14 +583,11 @@ unsafe fn run() {
     let font = |size: f32| CreateFontW(-((size * s) as i32), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, face.as_ptr());
     let fonts = [font(36.0), font(20.0), font(30.0)];
 
-    // el primer mensaje crea la cola del hilo, antes de que el gancho le escriba
+    // la ventana ya creó la cola de mensajes de este hilo; el gancho vive en otro que no hace nada más, así
+    // ningún dibujo lo retrasa y windows no lo da por colgado
     THREAD.store(current_thread(), Ordering::Relaxed);
+    let _ = std::thread::Builder::new().name("swifttube-teclas".into()).spawn(|| unsafe { watch_keys() });
     let mut msg: Msg = std::mem::zeroed();
-    PostThreadMessageW(current_thread(), 0, 0, 0);
-    if SetWindowsHookExW(13, hook, module(), 0).is_null() {
-        return;
-    }
-    READY.store(true, Ordering::Relaxed);
 
     let born = Instant::now();
     let mut active = Instant::now();
@@ -568,6 +599,7 @@ unsafe fn run() {
     let mut photo: Option<image::RgbaImage> = None;
     let mut used = String::from("-");
     let mut back = background(None, w, h, s);
+    let mut tint = None;
 
     while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
         // el punto del ratón dentro del panel
@@ -591,8 +623,7 @@ unsafe fn run() {
                 leaving = None;
                 if !visible {
                     visible = true;
-                    // la foto de Personalización o, si no hay, la del tema
-                    photo = load(&crate::shell::skin::osd_photo(crate::theme::skin()), 54.0 * s, 54.0 * s);
+                    photo = knob_photo(56.0 * s);
                     SetTimer(hwnd, 1, 33, std::ptr::null());
                     ShowWindow(hwnd, 4);
                     SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
@@ -636,6 +667,15 @@ unsafe fn run() {
             continue;
         }
 
+        // se apagó en Ajustes mientras estaba en pantalla
+        if !ENABLED.load(Ordering::Relaxed) {
+            visible = false;
+            leaving = None;
+            KillTimer(hwnd, 1);
+            ShowWindow(hwnd, 0);
+            continue;
+        }
+
         (level, muted) = volume();
         // con el ratón encima se queda
         let mut cursor = Point { x: 0, y: 0 };
@@ -662,14 +702,16 @@ unsafe fn run() {
             let ready = COVER.lock().ok().and_then(|c| c.as_ref().filter(|(u, _)| *u == url).map(|(_, b)| b.clone()));
             if let Some(bytes) = ready {
                 back = background(Some(&bytes), w, h, s);
+                tint = cover_tint(&bytes);
                 used = url;
             } else if !used.is_empty() {
                 back = background(None, w, h, s);
+                tint = None;
                 used.clear();
             }
         }
 
-        let view = View { background: &back, photo: photo.as_ref(), fonts, level, muted, time: born.elapsed().as_secs_f32(), scale: s };
+        let view = View { background: &back, photo: photo.as_ref(), fonts, level, muted, tint, time: born.elapsed().as_secs_f32(), scale: s };
         render(&mut shot, &view, w, h);
         match gone {
             Some(t) => popup_anim::frame(Kind::Quake, out.pixels(), ow, shot.pixels(), w, margin, t, s),

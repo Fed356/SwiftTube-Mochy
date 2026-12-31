@@ -135,6 +135,8 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Video de YouTube de fondo", keywords: "youtube video music video cover mv", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Desenfoque por distancia", keywords: "lyrics blur", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Brillo en alta calidad", keywords: "glow bloom lyrics", cat: Category::NowPlaying, sub: None },
+    SearchEntry { title: "Control de volumen propio", keywords: "volumen windows panel ola teclas interruptor volume", cat: Category::Behavior, sub: None },
+    SearchEntry { title: "Pausar letra del escritorio", keywords: "lyrics letras pausa widget detener", cat: Category::Lyrics, sub: None },
     SearchEntry { title: "Letra en el escritorio", keywords: "lyrics letras escritorio desktop fijar tamano", cat: Category::Lyrics, sub: None },
     SearchEntry { title: "Color del neón", keywords: "neon lyrics letras color cancion varios cian", cat: Category::Lyrics, sub: None },
     SearchEntry { title: "Overlay de letras", keywords: "overlay lyrics escritorio flotante transparencia posicion bloquear", cat: Category::Overlay, sub: None },
@@ -450,6 +452,16 @@ pub(crate) fn desktop_lyrics_enabled(s: &AppSettings) -> bool {
 
 pub(crate) fn desktop_lyrics_locked(s: &AppSettings) -> bool {
     pref_bool(s, &["desktopLyrics", "locked"], false)
+}
+
+// la letra del escritorio quieta porque así se pidió
+pub(crate) fn desktop_lyrics_paused(s: &AppSettings) -> bool {
+    pref_bool(s, &["desktopLyrics", "paused"], false)
+}
+
+// el panel de volumen propio en vez del de windows
+pub(crate) fn volume_panel_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["behavior", "volumePanel"], true)
 }
 
 // el overlay de letras en el escritorio
