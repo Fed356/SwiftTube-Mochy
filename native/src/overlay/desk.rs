@@ -1,5 +1,5 @@
 // SwiftTube: la letra en el escritorio. Solo las líneas, sin tarjeta, con la tipografía y el neón de Lyrics. Vive
-// siempre en el escritorio (las ventanas la tapan) y se queda quieta mientras el escritorio no está al frente.
+// siempre en el escritorio (las ventanas la tapan) y se queda quieta mientras el escritorio no está al frente (se puede apagar en Ajustes).
 // Desbloqueada se arrastra y se agranda desde su esquina; bloqueada queda fija y sin fondo.
 use super::*;
 
@@ -10,8 +10,8 @@ pub(crate) struct Config {
     pub neon: u8,
     // ilumina palabra por palabra en vez de la línea entera
     pub words: bool,
-    // quieta porque se pidió en Ajustes
-    pub paused: bool,
+    // detenerse mientras el escritorio no está enfocado
+    pub pause_unfocused: bool,
 }
 
 static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
@@ -408,10 +408,10 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
                 if ticks % 6 == 0 && !state.menu_open.get() {
                     arrange(hwnd, &state.raised);
                 }
-                // en pausa mientras el escritorio no está al frente o si se pausó en Ajustes; aun así se dibuja si acaba
-                // de cambiar de tamaño o de candado
+                // en pausa mientras el escritorio no está al frente, salvo que se apague en Ajustes; aun así se dibuja si
+                // acaba de cambiar de tamaño o de candado
                 let locked = state.lock_drawn.replace(Some(config.locked)) != Some(config.locked);
-                if (state.raised.get() == Some(true) && !config.paused) || locked || state.drawn.borrow().is_empty() {
+                if state.raised.get() == Some(true) || !config.pause_unfocused || locked || state.drawn.borrow().is_empty() {
                     draw(hwnd, state, config);
                 }
             }

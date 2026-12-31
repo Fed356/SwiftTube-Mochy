@@ -3,7 +3,7 @@
 use super::devices;
 use super::settings_integrations::{self, IntegrationsUi};
 use super::settings_prefs::{
-    desktop_lyrics_enabled, desktop_lyrics_locked, desktop_lyrics_paused, volume_panel_enabled,
+    desktop_lyrics_enabled, desktop_lyrics_locked, desktop_lyrics_pause_unfocused, volume_panel_enabled,
     animated_covers_enabled, animations_enabled, autoplay_enabled, background_restriction_enabled, blur_enabled, blur_quality, build_eq_settings,
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
     notifications_animation_enabled, notifications_animation_style, notifications_enabled, notifications_fullscreen_enabled, notifications_popup_enabled, notifications_respect_dnd, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, volume_vertical, wave_bar_enabled,
@@ -1339,7 +1339,7 @@ fn render_lyrics_style<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> 
     }
     group = group.child(row_divider()).child(r_words);
     let desk = desktop_lyrics_enabled(&shell.settings);
-    let desk_note = ("Solo la letra, sobre el escritorio. Se pausa mientras estás en otra ventana", TEXT_SECONDARY);
+    let desk_note = ("Solo la letra, sobre el escritorio", TEXT_SECONDARY);
     let (r_desk, flip_desk) = toggle_row_note(ui, id("ly-desk"), Some("home"), "Letra en el escritorio", desk_note, desk);
     if flip_desk {
         set_pref(&mut shell.settings, &["desktopLyrics", "enabled"], serde_json::json!(!desk));
@@ -1352,11 +1352,11 @@ fn render_lyrics_style<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> 
         set_pref(&mut shell.settings, &["desktopLyrics", "locked"], serde_json::json!(!pinned));
         *dirty = true;
     }
-    let paused = desktop_lyrics_paused(&shell.settings);
-    let pause_note = ("La letra se queda quieta en la línea actual hasta que lo apagues", TEXT_SECONDARY);
-    let (r_pause, flip_pause) = toggle_row_note(ui, id("ly-desk-pause"), Some("pause"), "Pausar la letra del escritorio", pause_note, paused);
+    let rests = desktop_lyrics_pause_unfocused(&shell.settings);
+    let pause_note = ("Se detiene cuando el escritorio no está enfocado. Apagado, sigue avanzando", TEXT_SECONDARY);
+    let (r_pause, flip_pause) = toggle_row_note(ui, id("ly-desk-pause"), Some("pause"), "Pausar la letra del escritorio", pause_note, rests);
     if flip_pause {
-        set_pref(&mut shell.settings, &["desktopLyrics", "paused"], serde_json::json!(!paused));
+        set_pref(&mut shell.settings, &["desktopLyrics", "pauseUnfocused"], serde_json::json!(!rests));
         *dirty = true;
     }
     let desk_group = card_group().child(r_desk).child_if(desk, row_divider).child_if(desk, || r_pin).child_if(desk, row_divider).child_if(desk, || r_pause);

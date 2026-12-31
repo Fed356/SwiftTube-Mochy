@@ -1,6 +1,6 @@
 // SwiftTube: el panel de volumen propio. Con la app abierta se queda con las teclas de volumen (así windows no
 // enseña el suyo), cambia el volumen del sistema y muestra la carátula, los controles y una barra con ola.
-// Se va con la animación 4, «Temblor y polvo». Se apaga en Ajustes → Comportamiento.
+// Llega y se va con la animación 4, «Temblor y polvo» (al llegar, al revés). Se apaga en Ajustes → Comportamiento.
 use crate::media_keys::{push, MediaKey};
 use crate::popup_anim::{self, Kind};
 use std::ffi::c_void;
@@ -15,6 +15,8 @@ const MARGIN: f32 = 150.0;
 const BAR: (f32, f32, f32, f32) = (24.0, 158.0, 650.0, 200.0);
 const BUTTONS: [f32; 3] = [522.0, 600.0, 678.0];
 const STAY: f32 = 3.0;
+// lo que tarda en armarse al aparecer
+const ARRIVE: f32 = 1.2;
 
 struct Info {
     title: String,
@@ -33,6 +35,10 @@ static ENABLED: AtomicBool = AtomicBool::new(true);
 
 pub(crate) fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::SeqCst);
+}
+
+fn playing_now() -> bool {
+    INFO.lock().is_ok_and(|i| i.playing)
 }
 
 // la app cuenta aquí qué suena
@@ -422,6 +428,8 @@ struct View<'a> {
     muted: bool,
     // el color de la portada, si ya bajó
     tint: Option<[f32; 3]>,
+    // cuánta ola hay: 1 sonando, 0 sin música (barra lisa)
+    amp: f32,
     time: f32,
     scale: f32,
 }
@@ -487,7 +495,9 @@ unsafe fn render(shot: &mut Surface, view: &View, w: i32, h: i32) {
             for (color, phase, depth) in colors {
                 c.shape(fill, color, 1.0, |x, y| {
                     let angle = x / (44.0 * s) * std::f32::consts::TAU + phase - view.time * 5.0;
-                    let surface = track.1 + (depth + 2.0 + 5.0 * angle.sin()) * s;
+                    // sin ola las dos capas quedan a la misma altura y lisas
+                    let rest = 12.0 + (depth + 2.0 - 12.0) * view.amp;
+                    let surface = track.1 + (rest + 5.0 * view.amp * angle.sin()) * s;
                     round_rect(x, y, fill, radius).max(surface - y)
                 });
             }
@@ -592,6 +602,8 @@ unsafe fn run() {
     let born = Instant::now();
     let mut active = Instant::now();
     let mut leaving: Option<Instant> = None;
+    let mut arriving: Option<Instant> = None;
+    let mut amp = 0.0f32;
     let mut visible = false;
     let mut dragging = false;
     let mut level = 0.0f32;
@@ -623,6 +635,8 @@ unsafe fn run() {
                 leaving = None;
                 if !visible {
                     visible = true;
+                    arriving = Some(Instant::now());
+                    amp = if playing_now() { 1.0 } else { 0.0 };
                     photo = knob_photo(56.0 * s);
                     SetTimer(hwnd, 1, 33, std::ptr::null());
                     ShowWindow(hwnd, 4);
@@ -711,9 +725,19 @@ unsafe fn run() {
             }
         }
 
-        let view = View { background: &back, photo: photo.as_ref(), fonts, level, muted, tint, time: born.elapsed().as_secs_f32(), scale: s };
+        // la ola sube o se aplana poco a poco al poner o pausar la música
+        amp += (if playing_now() { 1.0 } else { 0.0 } - amp) * 0.2;
+        if amp < 0.01 {
+            amp = 0.0;
+        }
+        if arriving.is_some_and(|start| start.elapsed().as_secs_f32() >= ARRIVE) {
+            arriving = None;
+        }
+        // lo que falta para estar entero, de 1 a 0: la misma animación de irse, al revés
+        let coming = arriving.map(|start| 1.0 - start.elapsed().as_secs_f32() / ARRIVE);
+        let view = View { background: &back, photo: photo.as_ref(), fonts, level, muted, tint, amp, time: born.elapsed().as_secs_f32(), scale: s };
         render(&mut shot, &view, w, h);
-        match gone {
+        match gone.or(coming) {
             Some(t) => popup_anim::frame(Kind::Quake, out.pixels(), ow, shot.pixels(), w, margin, t, s),
             None => {
                 let target = out.pixels();

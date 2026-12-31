@@ -454,9 +454,9 @@ pub(crate) fn desktop_lyrics_locked(s: &AppSettings) -> bool {
     pref_bool(s, &["desktopLyrics", "locked"], false)
 }
 
-// la letra del escritorio quieta porque así se pidió
-pub(crate) fn desktop_lyrics_paused(s: &AppSettings) -> bool {
-    pref_bool(s, &["desktopLyrics", "paused"], false)
+// la letra del escritorio se detiene mientras el escritorio no está enfocado
+pub(crate) fn desktop_lyrics_pause_unfocused(s: &AppSettings) -> bool {
+    pref_bool(s, &["desktopLyrics", "pauseUnfocused"], true)
 }
 
 // el panel de volumen propio en vez del de windows
