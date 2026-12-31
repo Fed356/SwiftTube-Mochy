@@ -5,6 +5,9 @@ import android.app.*;
 import android.content.*;
 import android.graphics.*;
 import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.os.*;
 import android.provider.Settings;
 import android.view.*;
@@ -19,8 +22,11 @@ public class MochyActivity extends NativeActivity {
         if (Build.VERSION.SDK_INT >= 33)
             requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
         String activos = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if (activos == null || !activos.contains(getPackageName() + "/"))
+        SharedPreferences pref = getPreferences(MODE_PRIVATE);
+        if (!pref.getBoolean("pedido", false) && (activos == null || !activos.contains(getPackageName() + "/"))) {
+            pref.edit().putBoolean("pedido", true).apply();
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        }
     }
     @Override protected void onResume() {
         super.onResume();
@@ -32,18 +38,78 @@ public class MochyActivity extends NativeActivity {
     }
     @Override protected void onDestroy() {
         viva = false;
+        getSystemService(NotificationManager.class).cancel(2);
+        if (sesion != null) sesion.release();
         super.onDestroy();
     }
 
-    // la llama la parte en Rust cada vez que cambia el tema
-    public void cancion(String titulo, String artista) {
+    static { System.loadLibrary("mochy_native"); }
+    private static native void orden(int que, long ms);
+
+    private MediaSession sesion;
+    private Bitmap caratula;
+    private String pedida = "", titulo = "", artista = "";
+    private boolean sonando;
+    private long posicion, duracion, momento;
+
+    // la llama la parte en Rust cuando cambia lo que suena
+    public void reproductor(String t, String a, String url, boolean play, long pos, long dur) {
+        runOnUiThread(() -> {
+            titulo = t; artista = a; sonando = play; posicion = pos; duracion = dur;
+            momento = SystemClock.elapsedRealtime();
+            if (!url.equals(pedida)) {
+                pedida = url;
+                caratula = null;
+                new Thread(() -> bajar(url)).start();
+            }
+            publicar();
+        });
+    }
+
+    private void bajar(String url) {
+        try {
+            Bitmap b;
+            if (url.startsWith("http")) {
+                try (java.io.InputStream in = new java.net.URL(url).openStream()) { b = BitmapFactory.decodeStream(in); }
+            } else b = BitmapFactory.decodeFile(url.replace("file://", ""));
+            runOnUiThread(() -> { if (url.equals(pedida)) { caratula = b; publicar(); } });
+        } catch (Exception e) { /* sin carátula */ }
+    }
+
+    private void publicar() {
+        if (!viva) return;
+        if (sesion == null) {
+            sesion = new MediaSession(this, "Mochy");
+            sesion.setCallback(new MediaSession.Callback() {
+                @Override public void onPlay() { orden(1, 0); }
+                @Override public void onPause() { orden(2, 0); }
+                @Override public void onSkipToNext() { orden(3, 0); }
+                @Override public void onSkipToPrevious() { orden(4, 0); }
+                @Override public void onSeekTo(long ms) { orden(5, ms); }
+            });
+            sesion.setActive(true);
+        }
+        sesion.setMetadata(new MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, titulo)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, artista)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, duracion)
+            .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, caratula)
+            .build());
+        sesion.setPlaybackState(new PlaybackState.Builder()
+            .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+                | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO)
+            .setState(sonando ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, posicion, sonando ? 1f : 0f, momento)
+            .build());
         NotificationManager n = getSystemService(NotificationManager.class);
-        n.createNotificationChannel(new NotificationChannel("cancion", "Canción actual", NotificationManager.IMPORTANCE_LOW));
-        n.notify(2, new Notification.Builder(this, "cancion")
+        n.createNotificationChannel(new NotificationChannel("reproductor", "Reproductor", NotificationManager.IMPORTANCE_LOW));
+        n.notify(2, new Notification.Builder(this, "reproductor")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(titulo)
             .setContentText(artista)
-            .setOnlyAlertOnce(true)
+            .setLargeIcon(caratula)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MochyActivity.class), PendingIntent.FLAG_IMMUTABLE))
+            .setStyle(new Notification.MediaStyle().setMediaSession(sesion.getSessionToken()))
             .build());
     }
 
