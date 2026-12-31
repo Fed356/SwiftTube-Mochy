@@ -278,7 +278,7 @@ pub(super) fn awake() -> bool {
 
 // cuantos puntos de pantalla mide cada unidad del diseno
 fn unit(width: f32) -> f32 {
-    0.75 * ((width - 60.0) / (W * 0.75)).clamp(0.3, 1.0)
+    0.5 * ((width - 60.0) / (W * 0.5)).clamp(0.3, 1.0)
 }
 
 // dibuja el fotograma y lo sube a la tarjeta grafica
@@ -440,3 +440,30 @@ for marca, codigo in partes.items():
     panel = panel.replace(marca, codigo)
 pathlib.Path("native/src/shell/android_volume.rs").write_text(panel, encoding="utf-8")
 print("Ajustes de Android aplicados")
+
+# ajustes: en Android no se muestra la categoría del overlay de letras
+cambiar("native/src/shell/settings.rs", 'let me = id_at("sp-cat", idx);\n',
+    'if cfg!(target_os = "android") && matches!(cat, Category::Overlay) {\n                continue;\n            }\n            let me = id_at("sp-cat", idx);\n')
+
+# la canción va a la notificación normal de Android, que arma MochyActivity
+cambiar("native/src/notify.rs",
+    'pub(crate) fn song_changed(_title: &str, _subtitle: &str, _cover: &str, _popup: bool, _simple: bool) {}',
+    'pub(crate) fn song_changed(_title: &str, _subtitle: &str, _cover: &str, _popup: bool, _simple: bool) {\n    #[cfg(target_os = "android")]\n    crate::shell::android_volume::notify(_title, _subtitle);\n}')
+
+with open("native/src/shell/android_volume.rs", "a", encoding="utf-8") as f:
+    f.write('''
+pub(crate) fn notify(title: &str, artist: &str) {
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(VM.load(std::sync::atomic::Ordering::SeqCst).cast()) }) else { return };
+    let Ok(mut env) = vm.attach_current_thread() else { return };
+    let activity = unsafe { jni::objects::JObject::from_raw(ACTIVITY.load(std::sync::atomic::Ordering::SeqCst).cast()) };
+    let (Ok(title), Ok(artist)) = (env.new_string(title), env.new_string(artist)) else { return };
+    let sent = env.call_method(&activity, "cancion", "(Ljava/lang/String;Ljava/lang/String;)V",
+        &[jni::objects::JValue::Object(&title), jni::objects::JValue::Object(&artist)]);
+    if sent.is_err() {
+        let _ = env.exception_clear();
+    }
+}
+''')
+
+cambiar("native/android/AndroidManifest.xml", "<application",
+    '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application')
