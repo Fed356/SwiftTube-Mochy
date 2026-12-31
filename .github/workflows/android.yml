@@ -12,6 +12,9 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34"
           sudo apt-get update
           sudo apt-get install -y imagemagick
+      - name: Ajuste temporal para Android
+        run: |
+          sed -i '/^fn pick_file(/,/^}/c\fn pick_file(title: \&str, exts: \&[\&str]) -> Option<String> {\n    crate::system::pick_file_now(title, "Imagen", exts).map(|p| p.to_string_lossy().into_owned())\n}' native/src/shell/settings.rs
       - run: bash scripts/build-android.sh --release
       - uses: actions/upload-artifact@v4
         with:
