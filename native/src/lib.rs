@@ -937,7 +937,9 @@ impl Running {
             self.ui.blur();
         }
         let wanted = self.ui.has_focus();
-        if wanted != self.keyboard_up {
+        // si el teclado se cerró con "atrás", tocar el campo otra vez lo vuelve a pedir
+        let asked = self.ui.take_keyboard_request();
+        if wanted != self.keyboard_up || (system::MOBILE && wanted && asked) {
             self.keyboard_up = wanted;
             window.set_ime_allowed(wanted);
         }
