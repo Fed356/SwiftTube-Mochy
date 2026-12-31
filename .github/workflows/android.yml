@@ -12,6 +12,8 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34"
           sudo apt-get update
           sudo apt-get install -y imagemagick
+      - name: Ajustes para Android
+        run: python3 .github/workflows/volumen.py
       - run: bash scripts/build-android.sh --release
       - uses: actions/upload-artifact@v4
         with:
