@@ -34,6 +34,25 @@ const STRIDE: f32 = THUMB + ROW_PAD * 2.0 + 2.0;
 const LIFTED: Color = Color::hex(0x2a2a2a);
 const LIST_RIGHT: f32 = 32.0;
 
+// en pantallas angostas (teléfono acostado) la portada ocupa menos y el artista va debajo del título
+const NARROW_W: f32 = 1000.0;
+
+fn narrow(w: f32) -> bool {
+    w < NARROW_W
+}
+
+fn cover_frac(w: f32) -> f32 {
+    if narrow(w) { 0.40 } else { COVER_FRAC }
+}
+
+fn table_from(w: f32) -> f32 {
+    if narrow(w) { 0.41 } else { TABLE_FROM }
+}
+
+fn list_right(w: f32) -> f32 {
+    if narrow(w) { 16.0 } else { LIST_RIGHT }
+}
+
 // the phone's play pill with the round shuffle beside it (PlaylistDetail.kt), frosted white with dark ink, 33 tall
 const PILL_H: f32 = 33.0;
 const PILL_FILL: Color = Color::rgba(1.0, 1.0, 1.0, 0.64);
@@ -100,7 +119,8 @@ impl CollectionPage {
         if let Some(u) = &url {
             let _ = covers.get(u, THEME_SAMPLE, THEME_SAMPLE);
         }
-        let cw = area.w * COVER_FRAC;
+        let cw = area.w * cover_frac(area.w);
+        let dissolve = if narrow(area.w) { 160.0 } else { DISSOLVE };
         // SwiftTube: mientras llega la copia grande se muestra al instante la que ya esté cargada (la de la biblioteca)
         let static_pic = url.as_deref().and_then(|u| covers.get(u, cw, cw).or_else(|| covers.best_ready(u)));
         let Some(active) = live_canvas.or(static_pic) else { return };
@@ -125,7 +145,7 @@ impl CollectionPage {
         let bot_rect = Rect::new(area.x, bot_y, cw, area.bottom() - bot_y);
         let glare = url.as_deref().map_or(0.0, |u| covers.glare(u));
 
-        scene.push_layer(Layer::new(rect).mask(Mask::linear((rect.right() - DISSOLVE, 0.0), (rect.right(), 0.0), 1.0, 0.0).eased()));
+        scene.push_layer(Layer::new(rect).mask(Mask::linear((rect.right() - dissolve, 0.0), (rect.right(), 0.0), 1.0, 0.0).eased()));
 
         // 1. blurred flipped bottom extension underneath so the square cover melts into it with zero seam line
         scene.push_layer(Layer::new(bot_rect).blur(32.0));
@@ -168,7 +188,7 @@ impl CollectionPage {
         scene.pop_layer();
 
         // right-edge progressive blur melting the cover stack smoothly into the theme colour behind the song table
-        let band = Backdrop::progressive(Rect::new(rect.right() - DISSOLVE - 50.0, area.y, DISSOLVE + 110.0, area.h), 54.0, Edge::Right);
+        let band = Backdrop::progressive(Rect::new(rect.right() - dissolve - 50.0, area.y, dissolve + 110.0, area.h), 54.0, Edge::Right);
         scene.backdrop(band.mask(Mask::linear((rect.right(), 0.0), (rect.right() + 60.0, 0.0), 1.0, 0.0)));
     }
 
@@ -188,8 +208,9 @@ impl CollectionPage {
         if ui.clicked(id("collection-retry")) {
             action = Action::Retry;
         }
-        let cw = area.w * COVER_FRAC;
-        let pad_x = (cw * 0.12).clamp(36.0, 96.0);
+        let cw = area.w * cover_frac(area.w);
+        // en angosto el texto se aparta de la barra lateral para que no lo tape
+        let pad_x = if narrow(area.w) { 76.0 } else { (cw * 0.12).clamp(36.0, 96.0) };
         let title_size = (area.w * 0.022).clamp(24.0, 36.0);
         let (title, subtitle) = match self.collection() {
             Some(c) => (c.title.as_str(), c.subtitle.as_str()),
@@ -226,15 +247,17 @@ impl CollectionPage {
             .child(icon("shuffle", 15.0, PILL_INK));
         let words = col()
             .absolute(None, None, Some(area.h * 0.08), Some(pad_x))
-            .w(cw - pad_x * 1.5)
+            .w(if narrow(area.w) { cw - pad_x - 12.0 } else { cw - pad_x * 1.5 })
             .child(text(title, bold(title_size, TEXT).tracking(-0.04).line_height(1.05).lines(2)))
             .child_if(!subtitle.is_empty(), || text(subtitle, font(14.0, Color::WHITE.with_alpha(0.75)).lines(1)).margin(4.0, 0.0, 0.0, 0.0))
             .child(row().gap(9.0).align_center().margin(14.0, 0.0, 0.0, 0.0).child(play).child(shuffle));
 
         // the column titles scroll with the songs, so the list reads as one table
-        let table_x = area.w * TABLE_FROM;
-        let artist_w = ((area.w - table_x - LIST_RIGHT) * ARTIST_SHARE).round();
-        let table = col().absolute(Some(0.0), Some(0.0), Some(0.0), Some(table_x)).child(self.rows(ui, covers, playing, artist_w, top.max(TABLE_TOP), area.h, drag, &mut action));
+        let table_x = area.w * table_from(area.w);
+        let right = list_right(area.w);
+        // sin columna de artista cuando no hay sitio
+        let artist_w = if narrow(area.w) { 0.0 } else { ((area.w - table_x - right) * ARTIST_SHARE).round() };
+        let table = col().absolute(Some(0.0), Some(0.0), Some(0.0), Some(table_x)).child(self.rows(ui, covers, playing, artist_w, right, top.max(TABLE_TOP), area.h, drag, &mut action));
         (div().w_full().h_full().child(words).child(table), action)
     }
 
@@ -258,7 +281,7 @@ impl CollectionPage {
 
     // the page's own colour over the band above the table so rows scrolling up fade out instead of being cut off, a gradient costs nothing where a mask layer would redraw the whole table
     pub fn top_fade(&self, scene: &mut Scene, area: Rect, theme: Color) {
-        let x = area.x + area.w * TABLE_FROM;
+        let x = area.x + area.w * table_from(area.w);
         let band = Rect::new(x, area.y, area.right() - x, FADE_TO);
         let solid = Rect::new(x, area.y, band.w, FADE_FROM);
         scene.fill(solid, 0.0, theme);
@@ -266,9 +289,9 @@ impl CollectionPage {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn rows<'a>(&'a self, ui: &mut Ui, covers: &mut Covers<'_>, playing: Option<&str>, artist_w: f32, top: f32, viewport_h: f32, drag: &Reorder, action: &mut Action) -> El<'a> {
+    fn rows<'a>(&'a self, ui: &mut Ui, covers: &mut Covers<'_>, playing: Option<&str>, artist_w: f32, right: f32, top: f32, viewport_h: f32, drag: &Reorder, action: &mut Action) -> El<'a> {
         let list_id = id("collection-rows");
-        let list = col().scroll_y(list_id).grow(1.0).min_h(0.0).gap(2.0).pad(top, LIST_RIGHT, 60.0, 0.0).child(header(artist_w, self.editable));
+        let list = col().scroll_y(list_id).grow(1.0).min_h(0.0).gap(2.0).pad(top, right, 60.0, 0.0).child(header(artist_w, right, self.editable));
         match &self.loaded {
             None => {
                 let block = |w: f32| div().h(12.0).w(w).radius(6.0).bg(Color::WHITE.with_alpha(0.12));
@@ -314,7 +337,10 @@ impl CollectionPage {
                         .clip()
                         .child_opt(thumb.map(|(t, op)| image_faded(t, op).size(THUMB, THUMB)))
                         .child_if(current, || div().absolute(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().bg(Color::BLACK.with_alpha(0.45)).child(icon("volume", 16.0, TEXT)));
-                    let name = text(song.title.as_str(), bold(14.0, TEXT).lines(1)).min_w(0.0);
+                    let mut name = col().gap(2.0).grow(1.0).min_w(0.0).child(text(song.title.as_str(), bold(14.0, TEXT).lines(1)).min_w(0.0));
+                    if artist_w <= 0.0 {
+                        name = name.child(text(song.artist_names(), font(12.0, Color::WHITE.with_alpha(0.62)).lines(1)).min_w(0.0));
+                    }
                     let more_button = row().id(more).w(MORE_W).h(28.0).no_shrink().radius(14.0).center().bg(Color::WHITE.with_alpha(0.1 * more_lit)).child(icon("more", 15.0, Color::WHITE.with_alpha(0.7 + 0.3 * lit)));
                     let mut line = row()
                         .id(me)
@@ -324,8 +350,8 @@ impl CollectionPage {
                         .align_center()
                         .bg(Color::WHITE.with_alpha(0.07 * lit + if current { 0.06 } else { 0.0 }))
                         .child(art)
-                        .child(row().grow(1.0).min_w(0.0).child(name))
-                        .child(cell(song.artist_names(), artist_w))
+                        .child(name)
+                        .child_if(artist_w > 0.0, || cell(song.artist_names(), artist_w))
                         .child(cell(song.duration.map(clock).unwrap_or_default(), TIME_W))
                         .child(more_button);
                     if self.editable {
@@ -351,16 +377,16 @@ impl CollectionPage {
 }
 
 // the column titles with thin rules between them, padded exactly like a row so every column lines up with the cells below
-fn header<'a>(artist_w: f32, editable: bool) -> El<'a> {
+fn header<'a>(artist_w: f32, right: f32, editable: bool) -> El<'a> {
     let label = |words: &'static str| text(words, font(12.5, Color::WHITE.with_alpha(0.55)));
     let rule = || div().size(1.0, 16.0).no_shrink().bg(Color::WHITE.with_alpha(0.2));
     row()
         .h(30.0)
         .align_center()
-        .pad(0.0, LIST_RIGHT + ROW_PAD, 0.0, ROW_PAD + THUMB + NAME_GAP)
+        .pad(0.0, right + ROW_PAD, 0.0, ROW_PAD + THUMB + NAME_GAP)
         .child(row().grow(1.0).child(label("Nombre")))
-        .child(rule())
-        .child(row().w(artist_w - 1.0).no_shrink().px(12.0).child(label("Artista")))
+        .child_if(artist_w > 0.0, rule)
+        .child_if(artist_w > 0.0, || row().w(artist_w - 1.0).no_shrink().px(12.0).child(label("Artista")))
         .child(rule())
         .child(row().w(TIME_W - 1.0).no_shrink().px(12.0).child(label("Tiempo")))
         .child(div().w(MORE_W).no_shrink())
