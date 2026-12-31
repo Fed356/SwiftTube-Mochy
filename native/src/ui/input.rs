@@ -5,6 +5,8 @@ pub struct Input {
     // where the pointer is in scene units, none while it's outside the window
     pub pointer: Option<(f32, f32)>,
     pub down: bool,
+    // donde se apoyó el dedo o el ratón la última vez, para saber si se agarró una perilla
+    pub press_at: Option<(f32, f32)>,
     // a finger is on the glass, even while it scrolls rather than presses
     pub touching: bool,
     // went down or came up since the last frame, and both at once is a quick click between frames
@@ -42,6 +44,7 @@ impl Input {
     pub fn button(&mut self, down: bool) {
         if down && !self.down {
             self.pressed = true;
+            self.press_at = self.pointer;
         }
         if !down && self.down {
             self.released = true;
