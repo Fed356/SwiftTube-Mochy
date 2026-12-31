@@ -6,7 +6,7 @@ use super::Covers;
 use crate::backend::LOCAL_LIKED_ID;
 use crate::gfx::Color;
 use crate::theme::{bold, font, SURFACE, TEXT, TEXT_SECONDARY};
-use crate::ui::{col, div, icon, id_at, id_pair, image_faded, row, text, El, Ui};
+use crate::ui::{col, div, icon, id_at, id_pair, image_faded, row, text, El, Id, Ui};
 use crate::widgets::{bounce, hover};
 use mochy_core::library::{LibrarySnapshot, PlaylistSummary};
 use mochy_core::youtube::models::{FeedSection, SongItem, YTItem};
@@ -26,6 +26,8 @@ const COLLECTION_W: f32 = 208.0;
 const COLLECTION_H: f32 = 260.0;
 const TRACK_ROW: f32 = 54.0;
 const RANK_W: f32 = 34.0;
+// el diámetro de las flechas de cada fila
+const ARROW: f32 = 40.0;
 
 // the seed song's or artist's cover beside a recommendation row's title, 30dp on the phone
 const HEADER_COVER: f32 = 30.0;
@@ -126,8 +128,11 @@ pub fn shelf<'a>(
     library: Option<&'a LibrarySnapshot>,
 ) -> El<'a> {
     let scroll_x = ui.scroll_offset(id_at("shelf", index));
+    // para las flechas: cuánto mide cada paso, el hueco entre ellos, cuántos hay y a qué altura van
+    let (stride, gap, count, middle);
     let body = match resolve_kind(section, look) {
         Kind::Videos(songs) => {
+            (stride, gap, count, middle) = (VIDEO_W + 16.0, 16.0, songs.len(), VIDEO_H * 0.4);
             let (start, end, left, right) = visible_window(scroll_x, frame.width, frame.content_x, VIDEO_W, 16.0, songs.len());
             let cards = songs[start..end].iter().enumerate().map(|(k, s)| video_card(ui, covers, s, index, start + k));
             shelf_row(index, frame)
@@ -136,9 +141,16 @@ pub fn shelf<'a>(
                 .children(cards)
                 .child_if(right > 0.0, || div().w(right).h(1.0).no_shrink())
         }
-        Kind::Tracks(songs) => track_grid(ui, covers, songs, index, frame, false, scroll_x),
-        Kind::Ranked(songs) => track_grid(ui, covers, songs, index, frame, true, scroll_x),
+        Kind::Tracks(songs) => {
+            (stride, gap, count, middle) = track_steps(&songs, frame, false);
+            track_grid(ui, covers, songs, index, frame, false, scroll_x)
+        }
+        Kind::Ranked(songs) => {
+            (stride, gap, count, middle) = track_steps(&songs, frame, true);
+            track_grid(ui, covers, songs, index, frame, true, scroll_x)
+        }
         Kind::Collections => {
+            (stride, gap, count, middle) = (COLLECTION_W + 16.0, 16.0, section.items.len(), COLLECTION_H * 0.5);
             let (start, end, left, right) = visible_window(scroll_x, frame.width, frame.content_x, COLLECTION_W, 16.0, section.items.len());
             let cards = section.items[start..end].iter().enumerate().map(|(k, item)| collection_card(ui, covers, item, index, start + k));
             shelf_row(index, frame)
@@ -148,6 +160,7 @@ pub fn shelf<'a>(
                 .child_if(right > 0.0, || div().w(right).h(1.0).no_shrink())
         }
         Kind::Covers => {
+            (stride, gap, count, middle) = (COVER_CARD + 16.0, 16.0, section.items.len(), COVER_PAD + COVER_ART * 0.5);
             let (start, end, left, right) = visible_window(scroll_x, frame.width, frame.content_x, COVER_CARD, 16.0, section.items.len());
             let cards = section.items[start..end].iter().enumerate().map(|(k, item)| cover_card(ui, covers, item, index, start + k, library));
             shelf_row(index, frame)
@@ -157,7 +170,58 @@ pub fn shelf<'a>(
                 .child_if(right > 0.0, || div().w(right).h(1.0).no_shrink())
         }
     };
+    let content = frame.content_x + count as f32 * stride - gap + frame.gutter;
+    let body = with_arrows(ui, body, index, frame, stride, content, middle + 2.0);
     col().pad(14.0, 0.0, 20.0, 0.0).child(header(ui, covers, section, index, frame)).child(body)
+}
+
+// SwiftTube: las flechas de los lados. La de la derecha avanza la fila; la de la izquierda aparece cuando ya se avanzó
+fn with_arrows<'a>(ui: &mut Ui, body: El<'a>, index: usize, frame: &Frame, stride: f32, content: f32, middle: f32) -> El<'a> {
+    let strip = id_at("shelf", index);
+    let (back, forward) = (id_at("shelf back", index), id_at("shelf forward", index));
+    // cada pulsación pasa las tarjetas enteras que caben a la vista
+    let page = ((frame.width - frame.content_x - frame.gutter) / stride).floor().max(1.0) * stride;
+    if ui.clicked(back) {
+        ui.nudge_scroll(strip, -page);
+    }
+    if ui.clicked(forward) {
+        ui.nudge_scroll(strip, page);
+    }
+    let (at, most) = ui.scroll_goal(strip).unwrap_or((0.0, content - frame.width));
+    let mut wrap = col().w_full().child(body);
+    if at > 1.0 {
+        let left = (frame.content_x - 16.0).max(8.0);
+        wrap = wrap.child(arrow(ui, back, "arrowLeft").absolute(Some(middle - ARROW * 0.5), None, None, Some(left)));
+    }
+    if at < most - 1.0 {
+        let right = (frame.gutter - 16.0).max(12.0);
+        wrap = wrap.child(arrow(ui, forward, "arrowRight").absolute(Some(middle - ARROW * 0.5), Some(right), None, None));
+    }
+    wrap
+}
+
+fn arrow<'a>(ui: &mut Ui, me: Id, glyph: &'static str) -> El<'a> {
+    let h = hover(ui, me);
+    div()
+        .id(me)
+        .size(ARROW, ARROW)
+        .radius(ARROW * 0.5)
+        .bg(Color::BLACK.with_alpha(0.72 + 0.2 * h))
+        .stroke(1.0, Color::WHITE.with_alpha(0.16 + 0.3 * h))
+        .center()
+        .child(icon(glyph, 20.0, Color::WHITE.with_alpha(0.85 + 0.15 * h)))
+}
+
+// los pasos de la lista de canciones: columnas, en vez de tarjetas
+fn track_steps(songs: &[&SongItem], frame: &Frame, ranked: bool) -> (f32, f32, usize, f32) {
+    let rows = songs.len().clamp(1, GRID_ROWS) as f32;
+    let height = rows * TRACK_ROW + (rows - 1.0) * 8.0;
+    (column_width(frame, ranked) + 36.0, 36.0, songs.len().div_ceil(GRID_ROWS), height * 0.5 + 2.0)
+}
+
+fn column_width(frame: &Frame, ranked: bool) -> f32 {
+    let extra = if ranked { RANK_W } else { 0.0 };
+    (frame.width * 0.31 + extra).clamp(270.0 + extra, 360.0 + extra)
 }
 
 // a row that scrolls sideways, starting at the page's left edge and running off the window's right
@@ -372,8 +436,7 @@ fn collection_card<'a>(ui: &mut Ui, covers: &mut Covers<'_>, item: &'a YTItem, s
 
 // the paged song list, columns of three rows each as wide as a third of the window within limits
 fn track_grid<'a>(ui: &mut Ui, covers: &mut Covers<'_>, songs: Vec<&'a SongItem>, shelf: usize, frame: &Frame, ranked: bool, scroll_x: f32) -> El<'a> {
-    let extra = if ranked { RANK_W } else { 0.0 };
-    let column_w = (frame.width * 0.31 + extra).clamp(270.0 + extra, 360.0 + extra);
+    let column_w = column_width(frame, ranked);
     let cols = songs.len().div_ceil(GRID_ROWS);
     let (start, end, left, right) = visible_window(scroll_x, frame.width, frame.content_x, column_w, 36.0, cols);
     let mut grid = row()

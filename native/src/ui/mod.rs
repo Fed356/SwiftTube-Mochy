@@ -450,7 +450,14 @@ impl Ui {
     pub fn nudge_scroll(&mut self, id: Id, delta: f32) {
         if let Some(s) = self.scrolls.get_mut(&id) {
             s.target = (s.target + delta).clamp(0.0, s.max);
+            // otro fotograma, para que el desplazamiento arranque enseguida
+            self.moving = true;
         }
+    }
+
+    // hacia dónde va una vista que se desplaza y hasta dónde llega, cuando ya se midió
+    pub fn scroll_goal(&self, id: Id) -> Option<(f32, f32)> {
+        self.scrolls.get(&id).filter(|s| s.max > 0.0).map(|s| (s.target, s.max))
     }
 
     // whether someone moved this scroll view themselves in the last few seconds
