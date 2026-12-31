@@ -1,66 +1,90 @@
 package com.mochy.flotante;
 
+import android.accessibilityservice.AccessibilityService;
 import android.app.*;
 import android.content.*;
 import android.graphics.*;
 import android.media.AudioManager;
-import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
 import android.view.*;
+import android.view.accessibility.AccessibilityEvent;
 
 public class MochyActivity extends NativeActivity {
-    static boolean adelante;
+    static boolean viva, adelante;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        if (!Settings.canDrawOverlays(this))
-            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+        viva = true;
+        if (Build.VERSION.SDK_INT >= 33)
+            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
+        String activos = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (activos == null || !activos.contains(getPackageName() + "/"))
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
     }
     @Override protected void onResume() {
         super.onResume();
         adelante = true;
-        startForegroundService(new Intent(this, Servicio.class));
     }
     @Override protected void onPause() {
         adelante = false;
         super.onPause();
     }
+    @Override protected void onDestroy() {
+        viva = false;
+        super.onDestroy();
+    }
 
-    public static class Servicio extends Service {
+    // la llama la parte en Rust cada vez que cambia el tema
+    public void cancion(String titulo, String artista) {
+        NotificationManager n = getSystemService(NotificationManager.class);
+        n.createNotificationChannel(new NotificationChannel("cancion", "Canción actual", NotificationManager.IMPORTANCE_LOW));
+        n.notify(2, new Notification.Builder(this, "cancion")
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(titulo)
+            .setContentText(artista)
+            .setOnlyAlertOnce(true)
+            .build());
+    }
+
+    public static class Teclas extends AccessibilityService {
         final Handler reloj = new Handler(Looper.getMainLooper());
         final Runnable ocultar = this::quitar;
         AudioManager audio;
         Panel panel;
-        final BroadcastReceiver cambio = new BroadcastReceiver() {
-            @Override public void onReceive(Context c, Intent i) {
-                // 3 = música. Con la app adelante se usa el panel de adentro
-                if (i.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) == 3 && !adelante) mostrar();
-            }
-        };
+        boolean tomada;
 
-        @Override public IBinder onBind(Intent i) { return null; }
-
-        @Override public void onCreate() {
+        @Override protected void onServiceConnected() {
             audio = (AudioManager) getSystemService(AUDIO_SERVICE);
-            getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel("volumen", "Panel de volumen", NotificationManager.IMPORTANCE_MIN));
-            startForeground(1, new Notification.Builder(this, "volumen")
-                .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
-                .setContentTitle("Panel de volumen activo").build());
-            IntentFilter f = new IntentFilter("android.media.VOLUME_CHANGED_ACTION");
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(cambio, f, Context.RECEIVER_EXPORTED);
-            else registerReceiver(cambio, f);
+        }
+        @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
+        @Override public void onInterrupt() {}
+        @Override public void onDestroy() { quitar(); super.onDestroy(); }
+
+        // en segundo plano: abierta en recientes, pero no en pantalla
+        boolean enSegundoPlano() {
+            return viva && !adelante && !getSystemService(ActivityManager.class).getAppTasks().isEmpty();
         }
 
-        @Override public void onDestroy() { unregisterReceiver(cambio); quitar(); }
+        @Override protected boolean onKeyEvent(KeyEvent e) {
+            int tecla = e.getKeyCode();
+            if (tecla != KeyEvent.KEYCODE_VOLUME_UP && tecla != KeyEvent.KEYCODE_VOLUME_DOWN) return false;
+            if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                // en una llamada los botones siguen siendo del sistema
+                tomada = enSegundoPlano() && audio.getMode() == AudioManager.MODE_NORMAL;
+                if (tomada) {
+                    audio.adjustStreamVolume(3, tecla == KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1, 0);
+                    mostrar();
+                } else quitar();
+            }
+            return tomada;
+        }
 
         void mostrar() {
-            if (!Settings.canDrawOverlays(this)) return;
             if (panel == null) {
                 float d = getResources().getDisplayMetrics().density;
                 WindowManager.LayoutParams p = new WindowManager.LayoutParams((int) (320 * d), (int) (96 * d),
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
                 p.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
                 p.y = (int) (40 * d);
