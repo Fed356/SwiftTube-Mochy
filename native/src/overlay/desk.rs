@@ -132,8 +132,6 @@ thread_local! {
 }
 
 unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
-    // la letra del escritorio no se deshace en polvo
-    super::LAST.with(|last| last.borrow_mut().0.clear());
     let Some(song) = SONG.lock().ok().and_then(|s| s.clone()) else { return };
     let scale = state.dpi * state.zoom.get();
     let l = state.layout();
@@ -211,6 +209,8 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     }
 
     pen.pixels().copy_from_slice(&canvas);
+    // se guarda lo último dibujado, para el temblor y polvo al quitar la letra
+    super::LAST.with(|last| *last.borrow_mut() = (canvas.clone(), width));
     let size = Size { width: l.width, height: l.height };
     let origin = Point { x: 0, y: 0 };
     let blend = Blend { op: 0, flags: 0, alpha: 255, format: 1 };
@@ -437,6 +437,8 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
         match message {
             WM_TIMER => {
                 let Some(config) = config() else {
+                    // se apagó: tiembla y se vuelve polvo, como la animación 4
+                    super::dust(hwnd, false);
                     DestroyWindow(hwnd);
                     return;
                 };
@@ -559,6 +561,8 @@ fn run() {
         STATE.with(|s| {
             if let (Some(state), Some(config)) = (s.get(), config()) {
                 draw(hwnd, state, config);
+                // llega al revés: el polvo se junta y termina temblando en su sitio
+                super::dust(hwnd, true);
                 ShowWindow(hwnd, 4);
                 arrange(hwnd, &state.raised);
             }
