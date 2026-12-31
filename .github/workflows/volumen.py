@@ -526,3 +526,44 @@ impl Shell {
 
 cambiar("native/android/AndroidManifest.xml", "<application",
     '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application')
+
+# el botón atrás de Android hace lo mismo que Esc
+ruta = pathlib.Path("native/src/lib.rs")
+texto = ruta.read_text(encoding="utf-8")
+assert "Key::Named(NamedKey::Escape)" in texto, "no encontre la tecla Escape"
+ruta.write_text(texto.replace("Key::Named(NamedKey::Escape)", "Key::Named(NamedKey::Escape | NamedKey::BrowserBack)"), encoding="utf-8")
+
+# arrastre con el dedo: un movimiento horizontal sobre una barra la arrastra, el vertical sigue desplazando
+cambiar("native/src/ui/mod.rs", "    active: Option<Id>,\n",
+    "    active: Option<Id>,\n    arrastrables: std::cell::RefCell<Vec<Id>>,\n")
+cambiar("native/src/ui/mod.rs", "active: None,\n", "active: None,\n            arrastrables: Default::default(),\n")
+cambiar("native/src/ui/mod.rs", "        self.active == Some(id) && self.input.down\n",
+    "        let mut lista = self.arrastrables.borrow_mut();\n        if !lista.contains(&id) {\n            lista.push(id);\n        }\n        self.active == Some(id) && self.input.down\n")
+cambiar("native/src/ui/mod.rs", "    pub fn over_anything(&self) -> bool {",
+    "    pub fn apretado(&self) -> bool {\n        self.input.down\n    }\n\n    pub fn sobre_arrastrable(&self, x: f32, y: f32) -> bool {\n        self.over_any_of(x, y, &self.arrastrables.borrow())\n    }\n\n    pub fn over_anything(&self) -> bool {")
+
+cambiar("native/src/lib.rs", "                    finger.scrolling = true;\n                }\n                if finger.scrolling {",
+    "                    let (ax, ay) = ((at.0 - finger.from.0).abs(), (at.1 - finger.from.1).abs());\n"
+    "                    if ax > ay && self.ui.sobre_arrastrable(finger.from.0, finger.from.1) {\n"
+    "                        finger.held = true;\n"
+    "                        self.ui.input.moved(finger.from.0, finger.from.1);\n"
+    "                        self.ui.input.button(true);\n"
+    "                    } else {\n"
+    "                        finger.scrolling = true;\n"
+    "                    }\n"
+    "                }\n"
+    "                if self.ui.apretado() {\n"
+    "                    self.ui.input.moved(at.0, at.1);\n"
+    "                }\n"
+    "                if finger.scrolling {")
+cambiar("native/src/lib.rs", "                self.lift_pointer = true;\n                if finger.scrolling {",
+    "                self.lift_pointer = true;\n                if self.ui.apretado() {\n                    self.ui.input.moved(at.0, at.1);\n                    self.ui.input.button(false);\n                }\n                if finger.scrolling {")
+cambiar("native/src/lib.rs", "            TouchPhase::Cancelled => {\n                self.finger = None;",
+    "            TouchPhase::Cancelled => {\n                if self.ui.apretado() {\n                    self.ui.input.button(false);\n                }\n                self.finger = None;")
+
+# con el dedo no se traba la dirección: se puede pasar de horizontal a vertical
+cambiar("native/src/ui/mod.rs", "if dx == 0.0 && dy == 0.0 {", "if self.input.touching || (dx == 0.0 && dy == 0.0) {")
+
+# ajustes: la ventana nunca es más alta que la pantalla
+cambiar("native/src/shell/settings.rs", "let card_h = (h - 56.0).min(720.0).max(460.0);",
+    'let card_h = if cfg!(target_os = "android") { (h - 16.0).min(720.0) } else { (h - 56.0).min(720.0).max(460.0) };')
