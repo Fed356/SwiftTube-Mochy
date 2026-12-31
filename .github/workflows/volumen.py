@@ -549,7 +549,7 @@ cambiar("native/src/ui/mod.rs", "    pub fn over_anything(&self) -> bool {",
 
 cambiar("native/src/lib.rs", "                    finger.scrolling = true;\n                }\n                if finger.scrolling {",
     "                    let (ax, ay) = ((at.0 - finger.from.0).abs(), (at.1 - finger.from.1).abs());\n"
-    "                    if ax > ay && self.ui.sobre_arrastrable(finger.from.0, finger.from.1) {\n"
+    "                    if (ax > ay && self.ui.sobre_arrastrable(finger.from.0, finger.from.1)) || (ay >= ax && self.ui.over_swipeable(finger.from.0, finger.from.1)) {\n"
     "                        finger.held = true;\n"
     "                        self.ui.input.moved(finger.from.0, finger.from.1);\n"
     "                        self.ui.input.button(true);\n"
