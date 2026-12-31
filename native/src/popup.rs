@@ -58,6 +58,32 @@ pub(crate) fn set_animation(code: u8) {
     ANIMATION.store(code, Ordering::SeqCst);
 }
 
+// el estado de "No molestar" o "Asistente de concentración" lo guarda windows en un dato interno (WNF) sin documentar:
+// 0 apagado, 1 solo prioridad, 2 solo alarmas
+#[repr(C)]
+struct WnfStateName {
+    data: [u32; 2],
+}
+
+#[link(name = "ntdll")]
+extern "system" {
+    fn NtQueryWnfStateData(state: *const WnfStateName, type_id: *const c_void, scope: *const c_void, stamp: *mut u32, buffer: *mut c_void, size: *mut u32) -> i32;
+}
+
+// SwiftTube: true si windows tiene activado "No molestar" o el "Asistente de concentración". Si no se puede saber, false
+pub(crate) fn dnd_active() -> bool {
+    // WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED
+    let state = WnfStateName { data: [0xA3BF_1C75, 0x0D83_063E] };
+    let (mut stamp, mut level, mut size) = (0u32, 0u32, 4u32);
+    let read = unsafe { NtQueryWnfStateData(&state, std::ptr::null(), std::ptr::null(), &mut stamp, (&mut level as *mut u32).cast(), &mut size) };
+    if read >= 0 && level != 0 {
+        return true;
+    }
+    // la "hora de silencio" de siempre, por si el dato anterior no está
+    let mut busy = 0;
+    unsafe { SHQueryUserNotificationState(&mut busy) == 0 && busy == 5 }
+}
+
 // windows avisa de que hay algo a pantalla completa (2), un juego (3) o una presentación (4)
 fn busy_screen() -> bool {
     let mut busy = 0;

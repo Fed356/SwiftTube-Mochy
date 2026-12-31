@@ -372,6 +372,10 @@ impl Shell {
                 let over = super::settings_prefs::notifications_fullscreen_enabled(&self.settings);
                 crate::popup::set_fullscreen(over);
                 popup |= over && super::settings_prefs::notifications_popup_enabled(&self.settings) && crate::popup::other_app_fullscreen();
+                // con "No molestar" o el "Asistente de concentración" de windows no sale la ventanita, ni a pantalla completa
+                if popup && super::settings_prefs::notifications_respect_dnd(&self.settings) && crate::popup::dnd_active() {
+                    popup = false;
+                }
             }
             let simple = super::settings_prefs::notifications_simple_mode(&self.settings);
             #[cfg(windows)]

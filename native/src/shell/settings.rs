@@ -6,7 +6,7 @@ use super::settings_prefs::{
     desktop_lyrics_enabled, desktop_lyrics_locked,
     animated_covers_enabled, animations_enabled, autoplay_enabled, background_restriction_enabled, blur_enabled, blur_quality, build_eq_settings,
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
-    notifications_animation_enabled, notifications_animation_style, notifications_enabled, notifications_fullscreen_enabled, notifications_popup_enabled, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, volume_vertical, wave_bar_enabled,
+    notifications_animation_enabled, notifications_animation_style, notifications_enabled, notifications_fullscreen_enabled, notifications_popup_enabled, notifications_respect_dnd, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, volume_vertical, wave_bar_enabled,
     yt_video_enabled, rounded_popup_enabled, Category, EQ_LABELS, EQ_PRESETS,
     overlay_desktop_only, overlay_enabled, overlay_locked, overlay_text_size, overlay_text_transparency, overlay_transparency,
 };
@@ -1108,6 +1108,14 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
         *dirty = true;
     }
 
+    let dnd = notifications_respect_dnd(&shell.settings);
+    let dnd_note = ("Con No molestar o el Asistente de concentración de Windows activado, la ventanita no sale, tampoco en pantalla completa. La notificación del panel se guarda igual", TEXT_SECONDARY);
+    let (r_dnd, f_dnd) = toggle_row_note(ui, id("nt-dnd"), Some("clock"), "No mostrar con No molestar o Asistente de concentración", dnd_note, dnd);
+    if f_dnd {
+        set_pref(&mut shell.settings, &["notifications", "respectDnd"], json!(!dnd));
+        *dirty = true;
+    }
+
     let note = ("Carátula pequeña junto al texto y botones con icono", TEXT_SECONDARY);
     let (r_simple, f_simple) = toggle_row_note(ui, id("nt-simple"), Some("list"), "Modo simple", note, simple);
 
@@ -1224,6 +1232,8 @@ fn render_notifications<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) ->
             .child_if(on, || r_popup)
             .child_if(show_full, row_divider)
             .child_if(show_full, || r_full)
+            .child_if(show_full, row_divider)
+            .child_if(show_full, || r_dnd)
             .child_if(show_simple, row_divider)
             .child_if(show_simple, || r_simple)
             .child(row_divider())
