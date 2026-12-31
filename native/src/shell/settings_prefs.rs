@@ -136,6 +136,7 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Desenfoque por distancia", keywords: "lyrics blur", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Brillo en alta calidad", keywords: "glow bloom lyrics", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Control de volumen propio", keywords: "volumen windows panel ola teclas interruptor volume", cat: Category::Behavior, sub: None },
+    SearchEntry { title: "Posición de la letra del escritorio", keywords: "lyrics letras izquierda derecha centro lado alinear", cat: Category::Lyrics, sub: None },
     SearchEntry { title: "Pausar letra del escritorio", keywords: "lyrics letras pausa widget detener", cat: Category::Lyrics, sub: None },
     SearchEntry { title: "Letra en el escritorio", keywords: "lyrics letras escritorio desktop fijar tamano", cat: Category::Lyrics, sub: None },
     SearchEntry { title: "Color del neón", keywords: "neon lyrics letras color cancion varios cian", cat: Category::Lyrics, sub: None },
@@ -457,6 +458,15 @@ pub(crate) fn desktop_lyrics_locked(s: &AppSettings) -> bool {
 // la letra del escritorio se detiene mientras el escritorio no está enfocado
 pub(crate) fn desktop_lyrics_pause_unfocused(s: &AppSettings) -> bool {
     pref_bool(s, &["desktopLyrics", "pauseUnfocused"], true)
+}
+
+// a qué lado va la letra del escritorio: 0 izquierda, 1 centro, 2 derecha
+pub(crate) fn desktop_lyrics_side(s: &AppSettings) -> u8 {
+    match pref_str(s, &["desktopLyrics", "side"], "center") {
+        "left" => 0,
+        "right" => 2,
+        _ => 1,
+    }
 }
 
 // el panel de volumen propio en vez del de windows

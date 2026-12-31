@@ -12,10 +12,49 @@ pub(crate) struct Config {
     pub words: bool,
     // detenerse mientras el escritorio no está enfocado
     pub pause_unfocused: bool,
+    // a qué lado se pegan las letras: 0 izquierda, 1 centro, 2 derecha
+    pub side: u8,
 }
 
 static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
 static RUNNING: AtomicBool = AtomicBool::new(false);
+// un lado pedido desde Ajustes: 1 izquierda, 2 centro, 3 derecha
+static PLACE: AtomicU8 = AtomicU8::new(0);
+
+pub(crate) fn place(side: u8) {
+    PLACE.store(side + 1, Ordering::SeqCst);
+}
+
+#[repr(C)]
+struct Monitor {
+    size: u32,
+    monitor: Rect,
+    work: Rect,
+    flags: u32,
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn MonitorFromWindow(hwnd: *mut c_void, flags: u32) -> *mut c_void;
+    fn GetMonitorInfoW(monitor: *mut c_void, info: *mut Monitor) -> i32;
+}
+
+// la lleva al lado pedido del monitor en el que está, sin cambiarle la altura
+unsafe fn move_to_side(hwnd: *mut c_void, state: &State, side: u8) {
+    let none = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+    let (mut at, mut screen) = (none, Monitor { size: std::mem::size_of::<Monitor>() as u32, monitor: none, work: none, flags: 0 });
+    if GetWindowRect(hwnd, &mut at) == 0 || GetMonitorInfoW(MonitorFromWindow(hwnd, 2), &mut screen) == 0 {
+        return;
+    }
+    let (area, width) = (screen.work, at.right - at.left);
+    let x = match side {
+        0 => area.left,
+        1 => (area.left + area.right - width) / 2,
+        _ => area.right - width,
+    };
+    SetWindowPos(hwnd, 0, x.max(area.left), at.top, 0, 0, 0x0001 | 0x0004 | 0x0010);
+    save(hwnd, state.zoom.get());
+}
 
 // se llama en cada vuelta de la app: None la cierra
 pub(crate) fn apply(config: Option<Config>) {
@@ -122,7 +161,7 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
         (sung - end) as f32
     }).filter(|since| *since > 0.0 && hops.is_none());
     let part = if config.words && hops.is_none() { words_sung(&song, sung) } else { None };
-    let look = format!("{hops:.2?}|{line}|{next}|{fade:.2}|{}|{}|{}|{}|{tones:?}|{part:?}|{party:?}|{}", config.locked, config.face, config.neon, l.width, config.words);
+    let look = format!("{hops:.2?}|{line}|{next}|{fade:.2}|{}|{}|{}|{}|{tones:?}|{part:?}|{party:?}|{}|{}", config.locked, config.face, config.neon, l.width, config.words, config.side);
     if *state.drawn.borrow() == look {
         return;
     }
@@ -130,6 +169,11 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     let Some(mut pen) = Surface::new(l.width, l.height) else { return };
     *state.drawn.borrow_mut() = look;
     let width = l.width;
+    let align = match config.side {
+        0 => 0,
+        2 => RIGHT,
+        _ => CENTER,
+    };
     let mut canvas = vec![0u32; (l.width * l.height) as usize];
     // desbloqueada tiene un fondo suave, para ver dónde está y poder agarrarla
     if !config.locked {
@@ -142,12 +186,12 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
             fireworks(&mut canvas, width, l.height, since, scale);
         }
     } else {
-    write(pen.dc, config.face, 21.0 * scale * size_factor(config.face), next, l.next, CENTER | ONE_LINE | MIDDLE | ELLIPSIS);
+    write(pen.dc, config.face, 21.0 * scale * size_factor(config.face), next, l.next, align | ONE_LINE | MIDDLE | ELLIPSIS);
     let soft = pen.take_mask();
     ink(&mut canvas, width, &soft, scale, None, WHITE, 0.62);
     match hops {
-        Some(hops) => write_notes(pen.dc, config.face, scale, 1.5, l.line, hops),
-        None => write_line(pen.dc, config.face, scale, 1.5, line, l.line),
+        Some(hops) => write_notes(pen.dc, config.face, scale, 1.5, l.line, hops, align),
+        None => write_line(pen.dc, config.face, scale, 1.5, line, l.line, align),
     }
     let mut words = pen.take_mask();
     if let Some(part) = part {
@@ -402,6 +446,11 @@ unsafe extern "system" fn wnd_proc(hwnd: *mut c_void, message: u32, wparam: usiz
                     } else {
                         release(hwnd, state);
                     }
+                }
+                let asked = PLACE.swap(0, Ordering::SeqCst);
+                if asked != 0 {
+                    move_to_side(hwnd, state, asked - 1);
+                    state.drawn.borrow_mut().clear();
                 }
                 let ticks = state.ticks.get().wrapping_add(1);
                 state.ticks.set(ticks);

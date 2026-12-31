@@ -565,6 +565,7 @@ impl Drop for Surface {
 }
 
 const CENTER: u32 = 0x0001;
+const RIGHT: u32 = 0x0002;
 const MIDDLE: u32 = 0x0004;
 const WRAP: u32 = 0x0010;
 const ONE_LINE: u32 = 0x0020;
@@ -589,7 +590,7 @@ unsafe fn write(dc: *mut c_void, face: u8, size: f32, value: &str, mut rect: Rec
 }
 
 // la línea que se canta: del tamaño elegido en Ajustes, o más chica si no cabe en dos renglones, centrada en alto
-unsafe fn write_line(dc: *mut c_void, face: u8, scale: f32, text_size: f32, value: &str, area: Rect) {
+unsafe fn write_line(dc: *mut c_void, face: u8, scale: f32, text_size: f32, value: &str, area: Rect, align: u32) {
     let room = area.bottom - area.top;
     let text = wide(value);
     let mut size = 27.0 * text_size;
@@ -597,7 +598,7 @@ unsafe fn write_line(dc: *mut c_void, face: u8, scale: f32, text_size: f32, valu
         let handle = font(face, size * scale * size_factor(face));
         let old = SelectObject(dc, handle);
         let mut needed = area;
-        DrawTextW(dc, text.as_ptr(), -1, &mut needed, CENTER | WRAP | PLAIN | MEASURE);
+        DrawTextW(dc, text.as_ptr(), -1, &mut needed, align | WRAP | PLAIN | MEASURE);
         let height = needed.bottom - needed.top;
         let fits = height <= room;
         let smallest = size <= 12.0;
@@ -606,7 +607,7 @@ unsafe fn write_line(dc: *mut c_void, face: u8, scale: f32, text_size: f32, valu
             SetTextColor(dc, 0x00FF_FFFF);
             let top = area.top + (room - height.min(room)) / 2;
             let mut rect = Rect { top, ..area };
-            DrawTextW(dc, text.as_ptr(), -1, &mut rect, CENTER | WRAP | PLAIN);
+            DrawTextW(dc, text.as_ptr(), -1, &mut rect, align | WRAP | PLAIN);
         }
         SelectObject(dc, old);
         DeleteObject(handle);
@@ -629,12 +630,17 @@ fn note_hops() -> [f32; 3] {
 }
 
 // las tres notas por separado, cada una a su altura
-unsafe fn write_notes(dc: *mut c_void, face: u8, scale: f32, text_size: f32, area: Rect, hops: [f32; 3]) {
+unsafe fn write_notes(dc: *mut c_void, face: u8, scale: f32, text_size: f32, area: Rect, hops: [f32; 3], align: u32) {
     let size = 27.0 * text_size * scale * size_factor(face);
     let room = (area.bottom - area.top) as f32;
     let jump = (size * 0.5).min((room - size * 1.2) / 2.0).max(4.0 * scale);
     let step = (size * 2.2).round() as i32;
-    let middle = (area.left + area.right) / 2;
+    // las tres juntas, pegadas al lado que toque (0 izquierda, RIGHT derecha, CENTER en medio)
+    let middle = match align {
+        CENTER => (area.left + area.right) / 2,
+        RIGHT => area.right - step * 3 / 2,
+        _ => area.left + step * 3 / 2,
+    };
     for (i, hop) in hops.into_iter().enumerate() {
         let x = middle + (i as i32 - 1) * step;
         let up = (hop * jump).round() as i32;
@@ -830,8 +836,8 @@ unsafe fn draw(hwnd: *mut c_void, state: &State, config: Config) {
     ink(&mut canvas, width, &soft, scale, None, WHITE, config.ink * 0.62);
 
     match hops {
-        Some(hops) => write_notes(pen.dc, config.face, scale, config.text_size, l.line, hops),
-        None => write_line(pen.dc, config.face, scale, config.text_size, line, l.line),
+        Some(hops) => write_notes(pen.dc, config.face, scale, config.text_size, l.line, hops, CENTER),
+        None => write_line(pen.dc, config.face, scale, config.text_size, line, l.line, CENTER),
     }
     let words = pen.take_mask();
     ink(&mut canvas, width, &words, scale, neon, WHITE, config.ink * (0.25 + 0.75 * fade));

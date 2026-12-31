@@ -772,6 +772,7 @@ impl Shell {
                 face: lyrics::face(),
                 neon: lyrics::neon_mode(&self.settings),
                 pause_unfocused: settings_prefs::desktop_lyrics_pause_unfocused(&self.settings),
+                side: settings_prefs::desktop_lyrics_side(&self.settings),
                 words: settings_prefs::pref_str(&self.settings, &["lyricsStyle", "mode"], "linea") == "palabra",
             }));
         }

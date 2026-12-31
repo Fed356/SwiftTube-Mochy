@@ -3,7 +3,7 @@
 use super::devices;
 use super::settings_integrations::{self, IntegrationsUi};
 use super::settings_prefs::{
-    desktop_lyrics_enabled, desktop_lyrics_locked, desktop_lyrics_pause_unfocused, volume_panel_enabled,
+    desktop_lyrics_enabled, desktop_lyrics_locked, desktop_lyrics_pause_unfocused, desktop_lyrics_side, volume_panel_enabled,
     animated_covers_enabled, animations_enabled, autoplay_enabled, background_restriction_enabled, blur_enabled, blur_quality, build_eq_settings,
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
     notifications_animation_enabled, notifications_animation_style, notifications_enabled, notifications_fullscreen_enabled, notifications_popup_enabled, notifications_respect_dnd, notifications_simple_mode, romanize_enabled, search_matches, set_eq_gains, set_pref, volume_vertical, wave_bar_enabled,
@@ -1361,12 +1361,28 @@ fn render_lyrics_style<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> 
     }
     let desk_group = card_group().child(r_desk).child_if(desk, row_divider).child_if(desk, || r_pin).child_if(desk, row_divider).child_if(desk, || r_pause);
 
+    // a qué lado de la pantalla va
+    let side = desktop_lyrics_side(&shell.settings);
+    let mut sides = row().gap(6.0).px(14.0).py(10.0);
+    for (idx, (label, value)) in [("Izquierda", "left"), ("Centro", "center"), ("Derecha", "right")].into_iter().enumerate() {
+        let me = id_at("ly-desk-side", idx);
+        if ui.clicked(me) {
+            set_pref(&mut shell.settings, &["desktopLyrics", "side"], serde_json::json!(value));
+            *dirty = true;
+            #[cfg(windows)]
+            crate::overlay::desk::place(idx as u8);
+        }
+        sides = sides.child(action_pill(ui, me, label, false, side as usize == idx));
+    }
+
     col()
         .w_full()
         .child(page_title("Lyrics"))
         .child(group)
         .child_if(cfg!(windows), || section_title("Escritorio"))
         .child_if(cfg!(windows), || desk_group)
+        .child_if(cfg!(windows) && desk, || section_title("Posición de la letra"))
+        .child_if(cfg!(windows) && desk, || card_group().child(sides))
 }
 
 // SwiftTube: el overlay de letras en el escritorio
