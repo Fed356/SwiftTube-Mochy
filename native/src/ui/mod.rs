@@ -103,6 +103,8 @@ pub struct Ui {
     focused: Option<Id>,
     // se tocó un campo de texto en este fotograma y el teclado del teléfono debe salir aunque ya tuviera el foco
     keyboard_asked: bool,
+    // cajas donde un arrastre vertical es un gesto y no desplaza la página, anotadas en cada fotograma
+    swipeables: Vec<Id>,
     // what a right click landed on this frame
     context: Option<Id>,
     // a sideways two finger swipe nothing else took, how far it's gone, when it last moved, and whether it already went back
@@ -145,6 +147,7 @@ impl Ui {
             clicked: None,
             focused: None,
             keyboard_asked: false,
+            swipeables: Vec::new(),
             context: None,
             swipe: 0.0,
             swipe_at: 0.0,
@@ -171,6 +174,7 @@ impl Ui {
         self.time = time;
         self.dt = dt;
         self.moving = false;
+        self.swipeables.clear();
         let pointer = self.input.pointer;
         let under = |scroll: Option<Axis>| -> Option<Id> {
             let (x, y) = pointer?;
@@ -298,6 +302,14 @@ impl Ui {
 
     pub fn is_focused(&self, id: Id) -> bool {
         self.focused == Some(id)
+    }
+
+    pub fn swipeable(&mut self, id: Id) {
+        self.swipeables.push(id);
+    }
+
+    pub fn over_swipeable(&self, x: f32, y: f32) -> bool {
+        self.over_any_of(x, y, &self.swipeables)
     }
 
     pub fn take_keyboard_request(&mut self) -> bool {
