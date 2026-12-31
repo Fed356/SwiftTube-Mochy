@@ -365,7 +365,7 @@ fn build_right_pane<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool, reset_
             .child(body),
         None => body,
     };
-    col().scroll_y(scroll_id).grow(1.0).min_w(0.0).h_full().pad(pad.0, pad.1, pad.2, pad.3).child_opt(head).child(body)
+    col().scroll_y(scroll_id).grow(1.0).min_w(0.0).min_h(0.0).h_full().pad(pad.0, pad.1, pad.2, pad.3).child_opt(head).child(body)
 }
 
 // shared helpers for section titles, card groups and rows

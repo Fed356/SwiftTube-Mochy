@@ -1706,7 +1706,7 @@ impl Shell {
         if ui.clicked(id("fp-repeat")) {
             self.toggle_repeat();
         }
-        if ui.clicked(id("fp-seek")) {
+        if ui.clicked(id("fp-seek")) || ui.dragging(id("fp-seek")) {
             if let (Some(r), Some((x, _))) = (ui.rect(id("fp-seek")), ui.input.pointer) {
                 let at = ((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0) as f64;
                 self.seek(at * self.duration());
