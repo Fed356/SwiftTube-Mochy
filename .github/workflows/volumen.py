@@ -445,22 +445,81 @@ print("Ajustes de Android aplicados")
 cambiar("native/src/shell/settings.rs", 'let me = id_at("sp-cat", idx);\n',
     'if cfg!(target_os = "android") && matches!(cat, Category::Overlay) {\n                continue;\n            }\n            let me = id_at("sp-cat", idx);\n')
 
-# la canción va a la notificación normal de Android, que arma MochyActivity
-cambiar("native/src/notify.rs",
-    'pub(crate) fn song_changed(_title: &str, _subtitle: &str, _cover: &str, _popup: bool, _simple: bool) {}',
-    'pub(crate) fn song_changed(_title: &str, _subtitle: &str, _cover: &str, _popup: bool, _simple: bool) {\n    #[cfg(target_os = "android")]\n    crate::shell::android_volume::notify(_title, _subtitle);\n}')
+# reproductor del sistema: Rust avisa a Java qué suena y Java devuelve los botones
+ruta = pathlib.Path("native/src/shell/mod.rs")
+marca = "#[cfg(windows)]\n        self.poll_media_keys();"
+texto = ruta.read_text(encoding="utf-8")
+assert marca in texto, "no encontre poll_media_keys"
+ruta.write_text(texto.replace(marca, '#[cfg(target_os = "android")]\n        self.poll_android();\n        ' + marca), encoding="utf-8")
 
 with open("native/src/shell/android_volume.rs", "a", encoding="utf-8") as f:
     f.write('''
-pub(crate) fn notify(title: &str, artist: &str) {
-    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(VM.load(std::sync::atomic::Ordering::SeqCst).cast()) }) else { return };
-    let Ok(mut env) = vm.attach_current_thread() else { return };
+static ORDENES: std::sync::Mutex<Vec<(i32, i64)>> = std::sync::Mutex::new(Vec::new());
+static DESPERTAR: std::sync::Mutex<Option<crate::backend::Wake>> = std::sync::Mutex::new(None);
+static ENVIADO: std::sync::Mutex<Option<(String, bool, i64, i64, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+#[no_mangle]
+pub extern "system" fn Java_com_mochy_flotante_MochyActivity_orden(_env: *mut c_void, _class: *mut c_void, que: i32, ms: i64) {
+    if let Ok(mut o) = ORDENES.lock() {
+        o.push((que, ms));
+    }
+    if let Ok(w) = DESPERTAR.lock() {
+        if let Some(wake) = w.as_ref() {
+            wake();
+        }
+    }
+}
+
+fn enviar(title: &str, artist: &str, cover: &str, playing: bool, pos: i64, dur: i64) -> Option<()> {
+    let vm = unsafe { jni::JavaVM::from_raw(VM.load(std::sync::atomic::Ordering::SeqCst).cast()) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
     let activity = unsafe { jni::objects::JObject::from_raw(ACTIVITY.load(std::sync::atomic::Ordering::SeqCst).cast()) };
-    let (Ok(title), Ok(artist)) = (env.new_string(title), env.new_string(artist)) else { return };
-    let sent = env.call_method(&activity, "cancion", "(Ljava/lang/String;Ljava/lang/String;)V",
-        &[jni::objects::JValue::Object(&title), jni::objects::JValue::Object(&artist)]);
+    let title = env.new_string(title).ok()?;
+    let artist = env.new_string(artist).ok()?;
+    let cover = env.new_string(cover).ok()?;
+    let sent = env.call_method(&activity, "reproductor", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJJ)V", &[
+        jni::objects::JValue::Object(&title), jni::objects::JValue::Object(&artist), jni::objects::JValue::Object(&cover),
+        jni::objects::JValue::Bool(playing as u8), jni::objects::JValue::Long(pos), jni::objects::JValue::Long(dur)]);
     if sent.is_err() {
         let _ = env.exception_clear();
+    }
+    let _ = env.delete_local_ref(title);
+    let _ = env.delete_local_ref(artist);
+    let _ = env.delete_local_ref(cover);
+    Some(())
+}
+
+impl Shell {
+    pub(super) fn poll_android(&mut self) {
+        if let Ok(mut w) = DESPERTAR.lock() {
+            if w.is_none() {
+                *w = Some(self.wake.clone());
+            }
+        }
+        let ordenes: Vec<(i32, i64)> = ORDENES.lock().map(|mut o| o.drain(..).collect()).unwrap_or_default();
+        for (que, ms) in ordenes {
+            match que {
+                1 if !self.playing() => self.toggle_play(),
+                2 if self.playing() => self.toggle_play(),
+                3 => self.next(),
+                4 => self.previous(),
+                5 => self.seek(ms as f64 / 1000.0),
+                _ => {}
+            }
+        }
+        let Some((title, artist, cover)) = self.current.as_ref().map(|s| (s.title.clone(), s.artist_names(), s.thumbnail.clone())) else { return };
+        let playing = self.playing();
+        let pos = (self.position() * 1000.0) as i64;
+        let dur = (self.duration() * 1000.0) as i64;
+        let Ok(mut last) = ENVIADO.lock() else { return };
+        // solo se avisa si algo cambió o la posición saltó
+        let same = last.as_ref().is_some_and(|(t, p, d, at, when)| {
+            let expected = at + if *p { when.elapsed().as_millis() as i64 } else { 0 };
+            *t == title && *p == playing && *d == dur && (expected - pos).abs() < 2000
+        });
+        if !same && enviar(&title, &artist, &cover, playing, pos, dur).is_some() {
+            *last = Some((title, playing, dur, pos, std::time::Instant::now()));
+        }
     }
 }
 ''')
