@@ -370,18 +370,23 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         }
         let finger = ui.input.pointer.map(|(px, py)| ((px - x) / k, (py - y) / k));
         let level_at = |dx: f32| ((dx - BAR.0) / (BAR.2 - BAR.0)).clamp(0.0, 1.0);
+        // se pregunta en cada fotograma, así el panel queda anotado como arrastrable antes de que llegue el dedo
+        let held = ui.dragging(me);
         if ui.input.pressed && ui.hovered(me) {
             panel.active = Instant::now();
-            if let Some((dx, dy)) = finger {
-                if (BAR.1 - 16.0..=BAR.3 + 16.0).contains(&dy) && dx <= BAR.2 + 16.0 {
+            if let Some((px, py)) = ui.input.press_at {
+                let (dx, dy) = ((px - x) / k, (py - y) / k);
+                // el volumen solo cambia si se agarra la perilla (su radio es 31, se deja margen para el dedo)
+                let knob = (BAR.0 + (BAR.2 - BAR.0) * volume()).clamp(BAR.0 + 18.6, BAR.2 - 18.6);
+                if (BAR.1 - 30.0..=BAR.3 + 30.0).contains(&dy) && (dx - knob).abs() <= 60.0 {
                     panel.dragging = true;
-                    set_volume(level_at(dx));
                 } else {
                     button = BUTTONS.iter().position(|b| (dx - b).hypot(dy - 74.0) <= 32.0);
                 }
             }
-        } else if panel.dragging {
-            if ui.dragging(me) {
+        }
+        if panel.dragging {
+            if held {
                 panel.active = Instant::now();
                 if let Some((dx, _)) = finger {
                     set_volume(level_at(dx));
