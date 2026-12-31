@@ -24,9 +24,17 @@ jobs:
 
       - name: Compilar
         run: |
-          BIN=$(cargo metadata --no-deps --format-version 1 \
-            | jq -r '[.packages[].targets[] | select(.kind[] == "bin") | .name][0]')
+          TOML=$(find . -name Cargo.toml -not -path '*/target/*' \
+            | awk '{print length($0), $0}' | sort -n | head -n1 | cut -d' ' -f2-)
+          if [ -z "$TOML" ]; then
+            echo "No hay Cargo.toml en esta rama. Contenido:"; ls -la; exit 1
+          fi
+          TOML=native/Cargo.toml; META=$(cargo metadata --no-deps --format-version 1 --manifest-path "$TOML")
+          BIN=$(echo "$META" | jq -r '[.packages[].targets[] | select(.kind[] == "bin") | .name][0]')
+          TARGET=$(echo "$META" | jq -r .target_directory)
           echo "BIN=$BIN" >> "$GITHUB_ENV"
+          echo "BIN_PATH=$TARGET/release/$BIN" >> "$GITHUB_ENV"
+          cd "$(dirname "$TOML")"
           cargo build --release --bin "$BIN"
 
       - name: Crear AppImage
@@ -53,7 +61,7 @@ jobs:
 
           wget -q -O /tmp/linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           chmod +x /tmp/linuxdeploy
-          /tmp/linuxdeploy --appdir AppDir -e "target/release/$BIN" \
+          /tmp/linuxdeploy --appdir AppDir -e "$BIN_PATH" \
             -d swifttube.desktop -i swifttube.png --output appimage
 
       - uses: actions/upload-artifact@v4
