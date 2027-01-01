@@ -61,6 +61,8 @@ thread_local! {
     static KNOB: Cell<Option<ImageId>> = const { Cell::new(None) };
     // el logo de SwiftTube para la esquina de la barra lateral
     static LOGO: Cell<Option<ImageId>> = const { Cell::new(None) };
+    // el muñeco del tema, para la miniatura que salta por la letra
+    static MINI: Cell<Option<Dancer>> = const { Cell::new(None) };
 }
 
 // la carita que la letra dibuja en vez de los tres puntos: la misma de la barrita, o la chibi si el tema no tiene perilla
@@ -81,6 +83,7 @@ pub(crate) fn knob() -> Option<ImageId> {
     KNOB.with(Cell::get)
 }
 
+#[derive(Clone, Copy)]
 enum Dancer {
     Sheet(ImageId, Sheet),
     // igual que Sheet pero recortado en círculo, para personajes con fondo real
@@ -181,6 +184,7 @@ impl SkinArt {
         if !dancer_on || self.pending.as_ref().is_some_and(|(s, _)| *s != skin) {
             self.pending = None;
         }
+        MINI.with(|m| m.set(self.big.as_ref().map(|b| b.dancer)));
         if !dancer_on {
             return;
         }
@@ -248,71 +252,86 @@ impl SkinArt {
     // la dibuja de pie sobre el borde de abajo de `area`, centrada y tan alta como quepa
     pub(crate) fn draw_dancer(&self, scene: &mut Scene, area: Rect, opacity: f32) {
         let Some(big) = self.big.as_ref() else { return };
-        if opacity <= 0.01 || area.w < 20.0 || area.h < 20.0 {
-            return;
-        }
-        let aspect = match big.dancer {
-            Dancer::Sheet(_, sheet) | Dancer::Circle(_, sheet) => sheet.aspect,
-            Dancer::Bouncy(_, asp) => asp,
-        };
-        // la chibi bouncy es más ancha que alta a veces: se dibuja un poco más baja para no tapar la letra
-        let max_h = if matches!(big.dancer, Dancer::Bouncy(..)) { area.h * 0.86 } else { area.h };
-        let mut h = max_h;
-        let mut w = h * aspect;
-        if w > area.w {
-            w = area.w;
-            h = w / aspect;
-        }
-        let x = area.x + (area.w - w) * 0.5;
-        let y = area.y + area.h - h;
+        draw_figure(scene, big.dancer, self.dance_t, area, opacity);
+    }
+}
 
-        // una luz de escenario bajo sus pies, del color del tema
-        let glow = crate::theme::accent();
-        let gw = w * 0.75;
-        scene.soft(Rect::new(x + (w - gw) * 0.5, y + h - h * 0.07, gw, h * 0.09), h * 0.045, h * 0.05, glow.with_alpha(0.24 * opacity));
+// la miniatura para la letra: el muñeco del tema o, si no tiene (Original o baile apagado), su carita.
+// `t` es la posición de la canción, así baila al sonar y se queda quieto en pausa
+pub(crate) fn draw_mini(scene: &mut Scene, area: Rect, t: f32, opacity: f32) {
+    if let Some(dancer) = MINI.with(Cell::get) {
+        draw_figure(scene, dancer, t, area, opacity);
+    } else if let Some(face) = chibi() {
+        let side = area.h * 0.7;
+        scene.image(face, Rect::new(area.x + (area.w - side) * 0.5, area.y + area.h - side, side, side), side * 0.5, opacity);
+    }
+}
 
-        match big.dancer {
-            Dancer::Sheet(id, sheet) => {
-                let frame = ((self.dance_t / sheet.frame_secs) as u32) % sheet.frames;
-                let (c, r) = (frame % sheet.cols, frame / sheet.cols);
-                let (cw, ch) = (1.0 / sheet.cols as f32, 1.0 / sheet.rows as f32);
-                let (iu, iv) = (0.5 / sheet.px.0, 0.5 / sheet.px.1);
-                let uv = [c as f32 * cw + iu, r as f32 * ch + iv, (c + 1) as f32 * cw - iu, (r + 1) as f32 * ch - iv];
-                scene.image_uv(id, Rect::new(x, y, w, h), uv, 0.0, opacity);
-            }
-            Dancer::Circle(id, sheet) => {
-                // bucle normal: avanza 0..n y vuelve a 0, como el resto de los temas
-                let frame = ((self.dance_t / sheet.frame_secs) as u32) % sheet.frames;
-                let (c, r) = (frame % sheet.cols, frame / sheet.cols);
-                let (cw, ch) = (1.0 / sheet.cols as f32, 1.0 / sheet.rows as f32);
-                let (iu, iv) = (0.5 / sheet.px.0, 0.5 / sheet.px.1);
-                let uv = [c as f32 * cw + iu, r as f32 * ch + iv, (c + 1) as f32 * cw - iu, (r + 1) as f32 * ch - iv];
-                // recorte circular: radio = mitad del lado más corto, con aro del color del tema
-                let r_circ = w.min(h) * 0.5;
-                let ring = crate::theme::accent();
-                scene.soft(Rect::new(x - r_circ * 0.1, y - r_circ * 0.1, w + r_circ * 0.2, h + r_circ * 0.2), r_circ * 1.1, r_circ * 0.25, ring.with_alpha(0.30 * opacity));
-                scene.fill(Rect::new(x - 3.0, y - 3.0, w + 6.0, h + 6.0), r_circ + 3.0, ring.with_alpha(0.80 * opacity));
-                scene.image_uv(id, Rect::new(x, y, w, h), uv, r_circ, opacity);
-            }
-            Dancer::Bouncy(id, _) => {
-                // un rebote al ritmo, que se aplasta un poco al caer, y un balanceo de lado a lado cada dos tiempos
-                let beat = self.dance_t * NAKANO_BEAT;
-                let hop = (beat * TAU * 0.5).sin().abs();
-                let lift = hop * h * 0.07;
-                let squash = 1.0 + 0.035 * (1.0 - hop);
-                let sway = (beat * TAU * 0.25).sin() * w * 0.04;
-                scene.push_transform(squash, (x + w * 0.5, y + h), (sway, -lift));
-                scene.image(id, Rect::new(x, y, w, h), 0.0, opacity);
-                scene.pop_transform();
-                // notitas que suben en rosa y azul, como en su dibujo
-                for k in 0..3 {
-                    let t = (self.dance_t * 0.55 + k as f32 / 3.0).fract();
-                    let nx = x + w * (0.16 + 0.34 * k as f32) + (t * TAU).sin() * w * 0.03;
-                    let ny = y + h * 0.35 - t * h * 0.45;
-                    let a = opacity * (1.0 - t) * (t * 6.0).min(1.0) * 0.85;
-                    let color = if k % 2 == 0 { crate::theme::accent2() } else { crate::theme::accent() };
-                    note(scene, nx, ny, h * 0.07, color.with_alpha(a));
-                }
+fn draw_figure(scene: &mut Scene, dancer: Dancer, dance_t: f32, area: Rect, opacity: f32) {
+    if opacity <= 0.01 || area.w < 20.0 || area.h < 20.0 {
+        return;
+    }
+    let aspect = match dancer {
+        Dancer::Sheet(_, sheet) | Dancer::Circle(_, sheet) => sheet.aspect,
+        Dancer::Bouncy(_, asp) => asp,
+    };
+    // la chibi bouncy es más ancha que alta a veces: se dibuja un poco más baja para no tapar la letra
+    let max_h = if matches!(dancer, Dancer::Bouncy(..)) { area.h * 0.86 } else { area.h };
+    let mut h = max_h;
+    let mut w = h * aspect;
+    if w > area.w {
+        w = area.w;
+        h = w / aspect;
+    }
+    let x = area.x + (area.w - w) * 0.5;
+    let y = area.y + area.h - h;
+
+    // una luz de escenario bajo sus pies, del color del tema
+    let glow = crate::theme::accent();
+    let gw = w * 0.75;
+    scene.soft(Rect::new(x + (w - gw) * 0.5, y + h - h * 0.07, gw, h * 0.09), h * 0.045, h * 0.05, glow.with_alpha(0.24 * opacity));
+
+    match dancer {
+        Dancer::Sheet(id, sheet) => {
+            let frame = ((dance_t / sheet.frame_secs) as u32) % sheet.frames;
+            let (c, r) = (frame % sheet.cols, frame / sheet.cols);
+            let (cw, ch) = (1.0 / sheet.cols as f32, 1.0 / sheet.rows as f32);
+            let (iu, iv) = (0.5 / sheet.px.0, 0.5 / sheet.px.1);
+            let uv = [c as f32 * cw + iu, r as f32 * ch + iv, (c + 1) as f32 * cw - iu, (r + 1) as f32 * ch - iv];
+            scene.image_uv(id, Rect::new(x, y, w, h), uv, 0.0, opacity);
+        }
+        Dancer::Circle(id, sheet) => {
+            // bucle normal: avanza 0..n y vuelve a 0, como el resto de los temas
+            let frame = ((dance_t / sheet.frame_secs) as u32) % sheet.frames;
+            let (c, r) = (frame % sheet.cols, frame / sheet.cols);
+            let (cw, ch) = (1.0 / sheet.cols as f32, 1.0 / sheet.rows as f32);
+            let (iu, iv) = (0.5 / sheet.px.0, 0.5 / sheet.px.1);
+            let uv = [c as f32 * cw + iu, r as f32 * ch + iv, (c + 1) as f32 * cw - iu, (r + 1) as f32 * ch - iv];
+            // recorte circular: radio = mitad del lado más corto, con aro del color del tema
+            let r_circ = w.min(h) * 0.5;
+            let ring = crate::theme::accent();
+            scene.soft(Rect::new(x - r_circ * 0.1, y - r_circ * 0.1, w + r_circ * 0.2, h + r_circ * 0.2), r_circ * 1.1, r_circ * 0.25, ring.with_alpha(0.30 * opacity));
+            scene.fill(Rect::new(x - 3.0, y - 3.0, w + 6.0, h + 6.0), r_circ + 3.0, ring.with_alpha(0.80 * opacity));
+            scene.image_uv(id, Rect::new(x, y, w, h), uv, r_circ, opacity);
+        }
+        Dancer::Bouncy(id, _) => {
+            // un rebote al ritmo, que se aplasta un poco al caer, y un balanceo de lado a lado cada dos tiempos
+            let beat = dance_t * NAKANO_BEAT;
+            let hop = (beat * TAU * 0.5).sin().abs();
+            let lift = hop * h * 0.07;
+            let squash = 1.0 + 0.035 * (1.0 - hop);
+            let sway = (beat * TAU * 0.25).sin() * w * 0.04;
+            scene.push_transform(squash, (x + w * 0.5, y + h), (sway, -lift));
+            scene.image(id, Rect::new(x, y, w, h), 0.0, opacity);
+            scene.pop_transform();
+            // notitas que suben en rosa y azul, como en su dibujo
+            for k in 0..3 {
+                let t = (dance_t * 0.55 + k as f32 / 3.0).fract();
+                let nx = x + w * (0.16 + 0.34 * k as f32) + (t * TAU).sin() * w * 0.03;
+                let ny = y + h * 0.35 - t * h * 0.45;
+                let a = opacity * (1.0 - t) * (t * 6.0).min(1.0) * 0.85;
+                let color = if k % 2 == 0 { crate::theme::accent2() } else { crate::theme::accent() };
+                note(scene, nx, ny, h * 0.07, color.with_alpha(a));
             }
         }
     }
