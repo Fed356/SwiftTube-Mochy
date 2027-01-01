@@ -9,11 +9,13 @@ m = open(ruta, encoding="utf-8").read()
 assert "android.app.NativeActivity" in m, "no encontre NativeActivity"
 m = m.replace("android.app.NativeActivity", "com.mochy.flotante.MochyActivity")
 m = re.sub(r'android:hasCode="false"', 'android:hasCode="true"', m)
-permisos = "".join(f'<uses-permission android:name="android.permission.{p}"/>\n' for p in
-    ["SYSTEM_ALERT_WINDOW", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MEDIA_PLAYBACK"])
-m = m.replace("<application", permisos + "<application", 1)
-m = m.replace("</application>", '<service android:name="com.mochy.flotante.MochyActivity$Servicio" '
-    'android:exported="false" android:foregroundServiceType="mediaPlayback"/>\n</application>')
+servicio = """<service android:name="com.mochy.flotante.MochyActivity$Teclas" android:exported="true"
+    android:label="Volumen de Mochy" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+  <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+  <meta-data android:name="android.accessibilityservice" android:resource="@xml/teclas"/>
+</service>
+"""
+m = m.replace("</application>", servicio + "</application>")
 guardar(ruta, m)
 
 ruta = "scripts/build-android.sh"
@@ -26,3 +28,27 @@ javac --release 8 -encoding utf-8 -cp "$PLATFORM" -d "$STAGE/cls" native/android
 (cd "$STAGE" && zip -q base.apk classes.dex)
 '''
 guardar(ruta, s.replace(marca, java + marca))
+
+s = open(ruta, encoding="utf-8").read()
+paso = '"$BUILD_TOOLS/aapt2" compile'
+assert paso in s, "no encontre aapt2"
+xml = """mkdir -p "$STAGE/res/xml"
+cat > "$STAGE/res/xml/teclas.xml" <<'XML'
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagRequestFilterKeyEvents"
+    android:canRequestFilterKeyEvents="true" />
+XML
+"""
+guardar(ruta, s.replace(paso, xml + paso, 1))
+
+# tipografía: en Android, Saira Stencil ocupa el lugar de Outward
+def reemplazar(archivo, viejo, nuevo):
+    t = open(archivo, encoding="utf-8").read()
+    assert t.count(viejo) == 1, f"no encontre {viejo!r} en {archivo}"
+    guardar(archivo, t.replace(viejo, nuevo))
+
+reemplazar("native/src/gfx/text.rs", "fonts/Outward-Block.ttf", "fonts/SairaStencilOne-Regular.ttf")
+reemplazar("native/src/gfx/text.rs", '9 => ("Outward",', '9 => ("Saira Stencil One",')
+reemplazar("native/src/shell/settings.rs", '"Pilowlava", "Outward"]', '"Pilowlava", "Saira Stencil"]')
+reemplazar("native/src/shell/lyrics.rs", "9 => 1.4, ", "")
