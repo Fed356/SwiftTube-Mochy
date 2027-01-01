@@ -16,6 +16,8 @@ jobs:
       - run: python3 .github/workflows/volumen.py
       - name: Panel nuevo
         run: python3 .github/workflows/panel.py
+      - name: Desenfoque
+        run: python3 .github/workflows/desenfoque.py
       - name: Panel flotante
         run: python3 .github/workflows/flotante.py
       - run: bash scripts/build-android.sh --release
