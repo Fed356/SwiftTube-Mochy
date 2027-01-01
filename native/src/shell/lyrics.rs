@@ -1,6 +1,6 @@
 // the phone's lyrics (LyricsGlowLine, LyricsScreen, LyricsStagger) for the right pane and the full player, with anchored scaling, a springy rise and swell per letter, a trailing agsl bloom, linger on exit and click to seek
 
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use super::lyrics_anim::{
     backing_presence, settled_swell, split_line, sweep_head, InterludeState, KaraokeFrame, LineMotion, LineParts, ACTIVE_SCALE,
     BACKING_SCALE, BLOOM_LAG_CHARS, BLOOM_RADIUS_PX, BLOOM_SPAN_CHARS, BLOOM_STRENGTH, BLUR_SECS, DEFAULT_SCALE, DROP_EM,
@@ -373,7 +373,63 @@ pub(crate) fn view<'a>(ui: &mut Ui, state: &'a LyricsState, sung: Option<usize>,
         }
     }
     let intro = intro_dots(ui, look, &lines, now);
-    list.child_opt(intro).child_if(any_before, || before).children(near).child_if(any_after, || after).child(credit(found.provider_name.as_str()))
+    let list = list.child_opt(intro).child_if(any_before, || before).children(near).child_if(any_after, || after).child(credit(found.provider_name.as_str()));
+    if !PET.load(Ordering::Relaxed) {
+        return list;
+    }
+    // el muñeco va en una capa encima de la lista
+    let right = side_of(lines[sung], mirrored) == Align::Right;
+    let pet = pet_hop(ui, look, found.lines.as_ptr() as usize, sung, right, now);
+    col().w_full().grow(1.0).min_w(0.0).min_h(0.0).child(list).child(pet.absolute(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+}
+
+// el salto del muñeco: de qué línea viene, en cuál está y cuándo despegó
+#[derive(Default)]
+struct Hop {
+    song: usize,
+    from: usize,
+    line: usize,
+    start: f32,
+}
+
+const HOP_SECS: f32 = 0.45;
+
+// de pie sobre la línea que suena; al cambiar salta en arco a la siguiente, o hacia atrás si se retrocede
+fn pet_hop<'a>(ui: &mut Ui, look: &LyricsLook, song: usize, sung: usize, right: bool, now: f64) -> El<'a> {
+    let time = ui.time();
+    let hop = ui.memory::<Hop>(sub(look.view, 4));
+    if hop.song != song {
+        *hop = Hop { song, from: sung, line: sung, start: time - HOP_SECS };
+    } else if hop.line != sung {
+        (hop.from, hop.line, hop.start) = (hop.line, sung, time);
+    }
+    let (from, start) = (hop.from, hop.start);
+    let u = if look.animations { ((time - start) / HOP_SECS).clamp(0.0, 1.0) } else { 1.0 };
+    let (Some(to), Some(view)) = (ui.rect(line_id(look, sung)), ui.rect(look.view)) else {
+        ui.keep_moving();
+        return div();
+    };
+    if u < 1.0 {
+        ui.keep_moving();
+    }
+    let from = ui.rect(line_id(look, from)).unwrap_or(to);
+    let h = look.size * 1.6;
+    let w = h * 1.4;
+    // en el extremo contrario a donde empieza el texto, para taparlo lo menos posible
+    let spot = |line: Rect| (if right { line.x } else { line.x + line.w - w }, line.y + look.size * 0.15);
+    let ((ax, ay), (bx, by)) = (spot(from), spot(to));
+    let arc = (u * std::f32::consts::PI).sin().max(0.0);
+    let glide = u * u * (3.0 - 2.0 * u);
+    let inward = if right { 1.0 } else { -1.0 };
+    let x = ax + (bx - ax) * glide + inward * arc * look.size * 1.2;
+    let feet = ay + (by - ay) * glide - arc * look.size * 1.8;
+    // si la línea quedó fuera de la vista (se está leyendo otra parte) no se dibuja
+    let visible = by > view.y && by < view.y + view.h;
+    paint(move |p: &mut Painter<'_>, _| {
+        if visible {
+            super::skin::draw_mini(p.scene, Rect::new(x, feet - h, w, h), now as f32, 1.0);
+        }
+    })
 }
 
 // each line split once per set of lyrics rather than every frame, and whether the song reads right to left
@@ -912,6 +968,8 @@ fn foreign_script(text: &str) -> bool {
 
 // el estilo elegido en Ajustes → Lyrics
 static FACE: AtomicU8 = AtomicU8::new(0);
+// el muñeco que salta por la letra
+static PET: AtomicBool = AtomicBool::new(false);
 // 0 sin neón, 1 cian, 2 un color de la canción, 3 varios colores de la canción
 static NEON: AtomicU8 = AtomicU8::new(0);
 // los tres colores de la carátula que suena, como 0x00RRGGBB
@@ -946,6 +1004,7 @@ pub(crate) fn apply_style(settings: &mochy_core::library::AppSettings) {
     let face = if fonts { pref_f32(settings, &["lyricsStyle", "face"], 1.0) as u8 } else { 0 };
     let face = if random_enabled(settings) { DRAWN_FACE.load(Ordering::Relaxed) } else { face };
     FACE.store(face, Ordering::Relaxed);
+    PET.store(pref_bool(settings, &["lyricsStyle", "pet"], false), Ordering::Relaxed);
     NEON.store(neon_mode(settings), Ordering::Relaxed);
 }
 
