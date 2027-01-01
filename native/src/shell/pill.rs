@@ -331,11 +331,12 @@ fn folded(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut T
     let seek = div().id(id("pill-seek")).absolute(Some(2.0), Some(18.0), None, Some(18.0)).h(24.0).child(line);
     // el mismo ancho que tenía el panel; con el interruptor (Windows) el triple, sin tapar los botones de las esquinas
     let base = shell.pill_rect.map_or(460.0, |r| r.w);
-    let width = if cfg!(windows) && super::settings_prefs::wide_bar_enabled(&shell.settings) { (base * 3.0).min(main.w - 260.0).max(base) } else { base };
+    let wide = cfg!(windows) && super::settings_prefs::wide_bar_enabled(&shell.settings);
+    let width = if wide { (base * 3.0).min(main.w - 16.0) } else { base };
     let holder = div().id(area).w(width).h(44.0).child(wave).child(seek).opacity(shown);
-    let (left, right) = sides(shell, m);
+    let (left, right) = if wide { (8.0, 8.0) } else { sides(shell, m) };
     let bar = row().w_full().justify_center().pad(0.0, right, 0.0, left).child(holder);
-    ui.render(scene, text_system, bar, Rect::new(main.x, 24.0, main.w, 44.0));
+    ui.render(scene, text_system, bar, Rect::new(main.x, if wide { 54.0 } else { 24.0 }, main.w, 44.0));
 }
 
 // shuffle, repeat and the pane buttons, a dot under the ones that are on and a filled disc for the open pane

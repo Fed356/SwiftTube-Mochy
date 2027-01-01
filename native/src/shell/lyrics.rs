@@ -190,7 +190,8 @@ pub(crate) fn view<'a>(ui: &mut Ui, state: &'a LyricsState, sung: Option<usize>,
     let lag = |i: usize| lags.get(i).copied().unwrap_or(0.0);
     let face = face();
     // la letra de minecraft es muy ancha, por eso va más pequeña
-    let size = if face == 1 { look.size * 0.72 } else { look.size };
+    // Pilowlava es muy ancha y Outward muy angosta: se ajustan para que se lean parecido
+    let size = look.size * match face { 1 => 0.72, 8 => 0.8, 9 => 1.4, _ => 1.0 };
     let words = || faced(bold(size, ink()).line_height(1.24));
     let r_size = (size * 0.44).clamp(12.0, 22.0);
     let roman_style = || faced(font(r_size, ink()).line_height(1.28).tracking(-0.01));
@@ -916,7 +917,7 @@ static NEON: AtomicU8 = AtomicU8::new(0);
 // los tres colores de la carátula que suena, como 0x00RRGGBB
 static SONG: [AtomicU32; 3] = [AtomicU32::new(0x39F6FF), AtomicU32::new(0x39F6FF), AtomicU32::new(0x39F6FF)];
 
-// la tipografía y la animación que salieron sorteadas para la canción que suena, de 1 a 5 y de 1 a 6
+// la tipografía y la animación que salieron sorteadas para la canción que suena, de 1 a 9 y de 1 a 6
 static DRAWN_FACE: AtomicU8 = AtomicU8::new(1);
 static DRAWN_ANIM: AtomicU8 = AtomicU8::new(1);
 
@@ -929,7 +930,7 @@ pub(crate) fn shuffle() {
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
     // los relojes suelen avanzar de 100 en 100 ns, así que se revuelven los bits
     let mixed = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    for (slot, bits, count) in [(&DRAWN_FACE, mixed >> 32, 5u8), (&DRAWN_ANIM, mixed >> 48, 6u8)] {
+    for (slot, bits, count) in [(&DRAWN_FACE, mixed >> 32, 9u8), (&DRAWN_ANIM, mixed >> 48, 6u8)] {
         let old = slot.load(Ordering::Relaxed);
         slot.store((old - 1 + 1 + (bits % (count as u64 - 1)) as u8) % count + 1, Ordering::Relaxed);
     }
