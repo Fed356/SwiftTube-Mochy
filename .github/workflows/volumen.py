@@ -572,3 +572,8 @@ cambiar("native/src/ui/mod.rs", "if dx == 0.0 && dy == 0.0 {", "if self.input.to
 # ajustes: la ventana nunca es más alta que la pantalla
 cambiar("native/src/shell/settings.rs", "let card_h = (h - 56.0).min(720.0).max(460.0);",
     'let card_h = if cfg!(target_os = "android") { (h - 16.0).min(720.0) } else { (h - 56.0).min(720.0).max(460.0) };')
+
+# el panel de volumen se desvanece al irse (los colores están premultiplicados)
+cambiar("native/src/shell/android_volume.rs",
+    "let (ow, oh) = (ow as u32, oh as u32);",
+    "let quedan = gone.map_or(1.0, |t| (1.0 - t).clamp(0.0, 1.0));\n    let rgba: Vec<u8> = rgba.into_iter().map(|c| (c as f32 * quedan) as u8).collect();\n    let (ow, oh) = (ow as u32, oh as u32);")
