@@ -8,12 +8,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-      - run: |
+      - name: Ajustes para Android
+        run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34"
           sudo apt-get update
           sudo apt-get install -y imagemagick
-      - name: Ajustes para Android
-        run: python3 .github/workflows/volumen.py
+      - name: Panel nuevo
+        run: python3 .github/workflows/panel.py
+      - run: python3 .github/workflows/volumen.py
       - name: Panel flotante
         run: python3 .github/workflows/flotante.py
       - run: bash scripts/build-android.sh --release
