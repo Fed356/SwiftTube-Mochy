@@ -306,6 +306,15 @@ pub(crate) fn blur_quality(s: &AppSettings) -> BlurQuality {
     }
 }
 
+// SwiftTube (Windows): la barra guardada al triple de largo, y el polvo al cambiar de modo; apagados de fabrica
+pub(crate) fn wide_bar_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["behavior", "wideBar"], false)
+}
+
+pub(crate) fn bar_dust_enabled(s: &AppSettings) -> bool {
+    pref_bool(s, &["behavior", "barDust"], false)
+}
+
 pub(crate) fn animations_enabled(s: &AppSettings) -> bool {
     pref_bool(s, &["appearance", "animations"], true)
 }

@@ -1049,6 +1049,20 @@ fn render_behavior<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
         }
     }
 
+    // SwiftTube: la barra del reproductor
+    let wide = crate::shell::settings_prefs::wide_bar_enabled(&shell.settings);
+    let (r_wide, f_wide) = toggle_row(ui, id("bh-widebar"), Some("winMax"), "Barra guardada al triple de largo", wide);
+    if f_wide {
+        set_pref(&mut shell.settings, &["behavior", "wideBar"], json!(!wide));
+        *dirty = true;
+    }
+    let dust = crate::shell::settings_prefs::bar_dust_enabled(&shell.settings);
+    let (r_dust, f_dust) = toggle_row(ui, id("bh-bardust"), Some("radio"), "Temblor y polvo al cambiar la barra", dust);
+    if f_dust {
+        set_pref(&mut shell.settings, &["behavior", "barDust"], json!(!dust));
+        *dirty = true;
+    }
+
     // SwiftTube: el panel de volumen propio
     let volume = volume_panel_enabled(&shell.settings);
     let volume_note = ("Con SwiftTube abierto, las teclas de volumen muestran el panel con ola en vez del de Windows", TEXT_SECONDARY);
@@ -1068,6 +1082,8 @@ fn render_behavior<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
         .child(group)
         .child_if(cfg!(windows), || section_title("Volumen"))
         .child_if(cfg!(windows), || card_group().child(r_volume))
+        .child_if(cfg!(windows), || section_title("Barra del reproductor"))
+        .child_if(cfg!(windows), || card_group().child(r_wide).child(row_divider()).child(r_dust))
         .child_if(cfg!(windows), || section_title("Mascota"))
         .child_if(cfg!(windows), || card_group().child(r_desk).child(row_divider()).child(r_always))
 }

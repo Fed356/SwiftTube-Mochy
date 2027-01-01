@@ -1,23 +1,140 @@
 // the floating player pill with the song, the transport, the modes and the panes, and the progress along its bottom edge
 
 use super::{Metrics, PaneTab, Shell};
-use crate::gfx::{Color, Rect, Scene, TextSystem};
+use crate::gfx::{Color, Gpu, Layer, Rect, Renderer, RuntimeShader, Scene, TextSystem};
 use crate::theme::{font, GLASS_BLUR, GLASS_SATURATION, GLASS_TINT, SURFACE, SWITCH_ON, TEXT, TEXT_SECONDARY};
 use crate::ui::{col, div, icon, id, image, paint, row, text, El, Id, Painter, Ui};
 use crate::transport::{play_glyph, skip_glyph};
 use crate::widgets::{bounce, hover};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Instant;
+
+// SwiftTube: en Windows el cambio entre la barra completa y la guardada usa la animacion 4, temblor y polvo:
+// la que se va tiembla y se deshace, y la que llega se arma desde el polvo
+const OUT: f32 = 1.0;
+const IN: f32 = 0.8;
+
+#[derive(Clone, Copy)]
+struct Change {
+    from: bool,
+    to: bool,
+    start: Instant,
+}
+
+thread_local! {
+    static DUST: RefCell<Option<Rc<RuntimeShader>>> = RefCell::new(None);
+    static SEEN: Cell<Option<bool>> = Cell::new(None);
+    static CHANGE: Cell<Option<Change>> = Cell::new(None);
+}
+
+pub(super) fn prepare(gpu: &Gpu, renderer: &mut Renderer) {
+    DUST.with(|dust| {
+        if dust.borrow().is_none() {
+            *dust.borrow_mut() = renderer.shader(gpu, DUST_SRC).ok();
+        }
+    });
+}
 
 pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut TextSystem, main: Rect, m: &Metrics) {
+    let target = shell.pill_hidden;
+    if !cfg!(windows) || !super::settings_prefs::bar_dust_enabled(&shell.settings) {
+        SEEN.with(|s| s.set(Some(target)));
+        CHANGE.with(|c| c.set(None));
+        bar(shell, ui, scene, text_system, main, m, target);
+        return;
+    }
+    let mut change = CHANGE.with(Cell::get);
+    if change.is_none() {
+        let flipped = SEEN.with(Cell::get) == Some(!target);
+        if flipped && super::settings_prefs::animations_enabled(&shell.settings) {
+            change = Some(Change { from: !target, to: target, start: Instant::now() });
+            CHANGE.with(|c| c.set(change));
+        }
+        SEEN.with(|s| s.set(Some(target)));
+    }
+    let Some(change) = change else {
+        bar(shell, ui, scene, text_system, main, m, target);
+        return;
+    };
+    ui.keep_moving();
+    let passed = change.start.elapsed().as_secs_f32();
+    let effect = DUST.with(|dust| dust.borrow().as_ref().map(|d| d.effect()));
+    let Some(effect) = effect.filter(|_| passed < OUT + IN) else {
+        CHANGE.with(|c| c.set(None));
+        SEEN.with(|s| s.set(Some(change.to)));
+        bar(shell, ui, scene, text_system, main, m, change.to);
+        return;
+    };
+    let (hidden, t) = if passed < OUT { (change.from, passed / OUT) } else { (change.to, 1.0 - (passed - OUT) / IN) };
+    // la capa es mas alta que la barra para que el polvo tenga sitio
+    let area = Rect::new(main.x, 0.0, main.w, 220.0);
+    let unit = scene.scale();
+    let effect = effect
+        .float2("size", area.w * unit, area.h * unit)
+        .float2("center", area.w * 0.5 * unit, 54.0 * unit)
+        .float("t", t.clamp(0.0, 1.0))
+        .float("unit", unit);
+    scene.push_layer(Layer::new(area).shader(effect));
+    bar(shell, ui, scene, text_system, main, m, hidden);
+    scene.pop_layer();
+}
+
+const DUST_SRC: &str = r#"
+uniform shader content;
+uniform float2 size;
+uniform float2 center;
+uniform float t;
+uniform float unit;
+
+float noise(float2 id, float salt) {
+    return fract(sin(dot(id, float2(12.9898, 78.233)) + salt * 4.1) * 43758.5453);
+}
+
+half4 main(float2 p) {
+    if (t <= 0.0) {
+        return content.eval(p);
+    }
+    if (t < 0.4) {
+        float grow = t / 0.4;
+        float shake = sin(grow * 43.9823) * (6.0 + 30.0 * grow) * sqrt(grow) * unit;
+        return content.eval(float2(p.x, p.y - shake));
+    }
+    float time = (t - 0.4) / 0.6;
+    float rest = 1.0 - time;
+    float burst = 1.0 - rest * rest * rest * rest;
+    float cell = 3.0 * unit;
+    float2 grain = floor(p / (cell * 3.0));
+    float2 jitter = float2(noise(grain, 1.0) - 0.5, noise(grain, 2.0) - 0.5) * 60.0 * unit * burst;
+    float2 q = center + (p - center) / (1.0 + 0.25 * burst) - float2(70.0, -45.0) * unit * time * time + jitter;
+    float2 id = floor(q / cell);
+    float life = min(time / (0.55 + 0.45 * noise(id, 5.0)), 1.0);
+    float2 d = abs(fract(q / cell) - 0.5) * 2.0;
+    if (life >= 1.0 || max(d.x, d.y) > 1.0 - 0.7 * life) {
+        return half4(0.0);
+    }
+    float spark = max(1.0 - life * 5.0, 0.0) * 0.7;
+    float ash = smoothstep(0.2, 0.8, life) * 0.8;
+    float fade = 1.0 - life * life;
+    half4 seen = content.eval(q);
+    float3 color = mix(float3(seen.r, seen.g, seen.b), float3(0.59, 0.46, 0.36) * seen.a, ash);
+    color = mix(color, float3(seen.a), spark);
+    return half4(color * fade, seen.a * fade);
+}
+"#;
+
+fn bar(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut TextSystem, main: Rect, m: &Metrics, hidden: bool) {
     // con un panel o los ajustes encima, deslizar ahí debe seguir desplazando la lista
     let free = !shell.settings_ui.open && !shell.sheet.is_open();
-    if shell.pill_hidden {
+    if hidden {
         folded(shell, ui, scene, text_system, main, m, free);
         return;
     }
     if free {
         ui.swipeable(id("pill-body"));
     }
-    let shown = 1.0 - ui.flag(id("pill-folding"), false, 0.22);
+    // con el polvo encendido, el paso lo hace esa animacion
+    let shown = if cfg!(windows) && super::settings_prefs::bar_dust_enabled(&shell.settings) { 1.0 } else { 1.0 - ui.flag(id("pill-folding"), false, 0.22) };
     let (height, button, play) = if m.compact { (54.0, 26.0, 28.0) } else { (60.0, 30.0, 32.0) };
     let song = shell.current.clone();
     let cover = song.as_ref().and_then(|s| shell.covers(scene.scale()).get(&s.thumbnail, 30.0, 30.0));
@@ -192,7 +309,7 @@ fn folded(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut T
     if free {
         ui.swipeable(area);
     }
-    let shown = ui.flag(id("pill-folding"), true, 0.22);
+    let shown = if cfg!(windows) && super::settings_prefs::bar_dust_enabled(&shell.settings) { 1.0 } else { ui.flag(id("pill-folding"), true, 0.22) };
     let thick = 3.5;
     let wave_on = super::settings_prefs::wave_bar_enabled(&shell.settings);
     let amp = ui.flag(id("pill-wave"), wave_on && shell.playing(), 0.5);
@@ -212,8 +329,9 @@ fn folded(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut T
         )
     };
     let seek = div().id(id("pill-seek")).absolute(Some(2.0), Some(18.0), None, Some(18.0)).h(24.0).child(line);
-    // el mismo ancho que tenía el panel
-    let width = shell.pill_rect.map_or(460.0, |r| r.w);
+    // el mismo ancho que tenía el panel; con el interruptor (Windows) el triple, sin tapar los botones de las esquinas
+    let base = shell.pill_rect.map_or(460.0, |r| r.w);
+    let width = if cfg!(windows) && super::settings_prefs::wide_bar_enabled(&shell.settings) { (base * 3.0).min(main.w - 260.0).max(base) } else { base };
     let holder = div().id(area).w(width).h(44.0).child(wave).child(seek).opacity(shown);
     let (left, right) = sides(shell, m);
     let bar = row().w_full().justify_center().pad(0.0, right, 0.0, left).child(holder);
