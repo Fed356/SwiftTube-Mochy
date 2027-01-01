@@ -1105,8 +1105,8 @@ fn render_behavior<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
         .child_if(cfg!(windows), || section_title("Volumen"))
         .child_if(cfg!(windows), || card_group().child(r_volume))
         .child_opt(blur_group)
-        .child_if(cfg!(windows), || section_title("Barra del reproductor"))
-        .child_if(cfg!(windows), || card_group().child(r_wide).child(row_divider()).child(r_dust))
+        .child_if(cfg!(any(windows, target_os = "android")), || section_title("Barra del reproductor"))
+        .child_if(cfg!(any(windows, target_os = "android")), || card_group().child(r_wide).child(row_divider()).child(r_dust))
         .child_if(cfg!(windows), || section_title("Mascota"))
         .child_if(cfg!(windows), || card_group().child(r_desk).child(row_divider()).child(r_always))
 }

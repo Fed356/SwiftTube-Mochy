@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
-// SwiftTube: en Windows el cambio entre la barra completa y la guardada usa la animacion 4, temblor y polvo:
+// SwiftTube: en Windows y Android el cambio entre la barra completa y la guardada usa la animacion 4, temblor y polvo:
 // la que se va tiembla y se deshace, y la que llega se arma desde el polvo
 const OUT: f32 = 1.0;
 const IN: f32 = 0.8;
@@ -38,7 +38,7 @@ pub(super) fn prepare(gpu: &Gpu, renderer: &mut Renderer) {
 
 pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut TextSystem, main: Rect, m: &Metrics) {
     let target = shell.pill_hidden;
-    if !cfg!(windows) || !super::settings_prefs::bar_dust_enabled(&shell.settings) {
+    if !cfg!(any(windows, target_os = "android")) || !super::settings_prefs::bar_dust_enabled(&shell.settings) {
         SEEN.with(|s| s.set(Some(target)));
         CHANGE.with(|c| c.set(None));
         bar(shell, ui, scene, text_system, main, m, target);
@@ -134,7 +134,7 @@ fn bar(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut Text
         ui.swipeable(id("pill-body"));
     }
     // con el polvo encendido, el paso lo hace esa animacion
-    let shown = if cfg!(windows) && super::settings_prefs::bar_dust_enabled(&shell.settings) { 1.0 } else { 1.0 - ui.flag(id("pill-folding"), false, 0.22) };
+    let shown = if cfg!(any(windows, target_os = "android")) && super::settings_prefs::bar_dust_enabled(&shell.settings) { 1.0 } else { 1.0 - ui.flag(id("pill-folding"), false, 0.22) };
     let (height, button, play) = if m.compact { (54.0, 26.0, 28.0) } else { (60.0, 30.0, 32.0) };
     let song = shell.current.clone();
     let cover = song.as_ref().and_then(|s| shell.covers(scene.scale()).get(&s.thumbnail, 30.0, 30.0));
@@ -309,7 +309,7 @@ fn folded(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut T
     if free {
         ui.swipeable(area);
     }
-    let shown = if cfg!(windows) && super::settings_prefs::bar_dust_enabled(&shell.settings) { 1.0 } else { ui.flag(id("pill-folding"), true, 0.22) };
+    let shown = if cfg!(any(windows, target_os = "android")) && super::settings_prefs::bar_dust_enabled(&shell.settings) { 1.0 } else { ui.flag(id("pill-folding"), true, 0.22) };
     let thick = 3.5;
     let wave_on = super::settings_prefs::wave_bar_enabled(&shell.settings);
     let amp = ui.flag(id("pill-wave"), wave_on && shell.playing(), 0.5);
@@ -331,7 +331,7 @@ fn folded(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut T
     let seek = div().id(id("pill-seek")).absolute(Some(2.0), Some(18.0), None, Some(18.0)).h(24.0).child(line);
     // el mismo ancho que tenía el panel; con el interruptor (Windows) el triple, sin tapar los botones de las esquinas
     let base = shell.pill_rect.map_or(460.0, |r| r.w);
-    let wide = cfg!(windows) && super::settings_prefs::wide_bar_enabled(&shell.settings);
+    let wide = cfg!(any(windows, target_os = "android")) && super::settings_prefs::wide_bar_enabled(&shell.settings);
     let width = if wide { (base * 3.0).min(main.w - 16.0) } else { base };
     let holder = div().id(area).w(width).h(44.0).child(wave).child(seek).opacity(shown);
     let (left, right) = if wide { (8.0, 8.0) } else { sides(shell, m) };

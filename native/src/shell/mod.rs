@@ -530,7 +530,7 @@ impl Shell {
     }
 
     fn pump_budget(&mut self, gpu: &Gpu, renderer: &mut Renderer, max_uploads: usize) {
-        if cfg!(windows) {
+        if cfg!(any(windows, target_os = "android")) {
             pill::prepare(gpu, renderer);
         }
         for id in self.retired_images.drain(..) {
