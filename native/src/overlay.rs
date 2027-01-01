@@ -503,6 +503,10 @@ fn gdi_face(face: u8) -> (&'static str, i32) {
         3 => ("Poppins SemiBold", 600),
         4 => ("Bebas Neue", 400),
         5 => ("Cabin Sketch", 400),
+        6 => ("Turret Road", 400),
+        7 => ("Bungee Shade", 400),
+        8 => ("Pilowlava", 400),
+        9 => ("Outward", 400),
         _ => ("Segoe UI", 600),
     }
 }
@@ -512,6 +516,8 @@ fn size_factor(face: u8) -> f32 {
     match face {
         1 => 0.72,
         4 => 1.15,
+        8 => 0.8,
+        9 => 1.4,
         _ => 1.0,
     }
 }
