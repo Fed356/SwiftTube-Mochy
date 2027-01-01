@@ -1314,6 +1314,13 @@ fn render_lyrics_style<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> 
         set_pref(&mut shell.settings, &["lyricsStyle", "fonts"], serde_json::json!(!fonts));
         *dirty = true;
     }
+    let pet = pref_bool(&shell.settings, &["lyricsStyle", "pet"], false);
+    let pet_note = ("El muñeco del tema, en miniatura, salta de línea en línea", TEXT_SECONDARY);
+    let (r_pet, flip_pet) = toggle_row_note(ui, id("ly-pet"), None, "Muñeco en la letra", pet_note, pet);
+    if flip_pet {
+        set_pref(&mut shell.settings, &["lyricsStyle", "pet"], serde_json::json!(!pet));
+        *dirty = true;
+    }
     // de qué color brilla el neón
     let tone = pref_str(&shell.settings, &["lyricsStyle", "neonColor"], "cian").to_string();
     let mut tones = row().gap(6.0).px(14.0).py(8.0);
@@ -1325,7 +1332,7 @@ fn render_lyrics_style<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> 
         }
         tones = tones.child(action_pill(ui, me, label, false, tone == key));
     }
-    let mut group = card_group().child(r_neon).child_if(neon, || tones.wrap()).child(row_divider()).child(r_fonts);
+    let mut group = card_group().child(r_pet).child(row_divider()).child(r_neon).child_if(neon, || tones.wrap()).child(row_divider()).child(r_fonts);
 
     let random = crate::shell::lyrics::random_enabled(&shell.settings);
     let random_note = ("En cada canción cambia la tipografía y la animación de la ventanita", TEXT_SECONDARY);
