@@ -25,6 +25,7 @@ mod desktop;
 #[cfg(windows)]
 mod popup_anim;
 #[cfg(windows)]
+#[path = "volume_osd_win.rs"]
 mod volume_osd;
 mod shell;
 mod system;
