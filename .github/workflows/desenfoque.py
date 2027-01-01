@@ -74,7 +74,10 @@ cambiar(PANEL, "    let (title, artist, url) = shell.current",
 cambiar(PANEL, "pub(super) fn draw(_shell: &mut Shell,", "pub(super) fn draw(shell: &mut Shell,")
 cambiar(PANEL, "        if let Some((image, _, _)) = panel.image {\n            scene.image(",
     '''        if settings_prefs::volume_screen_blur_enabled(&shell.settings) {
-            scene.backdrop(Backdrop::blur(Rect::new(0.0, 0.0, scene.width(), scene.height()), 24.0));
+            // al cerrarse el panel, el desenfoque se desvanece con él
+            let mut fondo = Backdrop::blur(Rect::new(0.0, 0.0, scene.width(), scene.height()), 24.0);
+            fondo.opacity = panel.leaving.map_or(1.0, |start| (1.0 - start.elapsed().as_secs_f32() / Kind::Quake.secs()).clamp(0.0, 1.0));
+            scene.backdrop(fondo);
         }
         if let Some((image, _, _)) = panel.image {
             scene.image(''')
