@@ -613,7 +613,7 @@ fn layout_key(text: &str, style: &TextStyle, scale: f32) -> u64 {
     h ^ (h >> 32)
 }
 
-pub static LYRIC_FONTS: [&[u8]; 7] = [
+pub static LYRIC_FONTS: [&[u8]; 9] = [
     include_bytes!("../../assets/fonts/PressStart2P-Regular.ttf"),
     include_bytes!("../../assets/fonts/Kalam-Regular.ttf"),
     include_bytes!("../../assets/fonts/Poppins-SemiBold.ttf"),
@@ -621,6 +621,8 @@ pub static LYRIC_FONTS: [&[u8]; 7] = [
     include_bytes!("../../assets/fonts/CabinSketch-Regular.ttf"),
     include_bytes!("../../assets/fonts/TurretRoad-Regular.ttf"),
     include_bytes!("../../assets/fonts/BungeeShade-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Pilowlava-Regular.otf"),
+    include_bytes!("../../assets/fonts/Outward-Block.ttf"),
 ];
 
 // cada tipografía se pide con el peso exacto de su archivo
@@ -633,6 +635,8 @@ fn face_attrs(face: u8, weight: cosmic_text::Weight) -> Attrs<'static> {
         5 => ("Cabin Sketch", cosmic_text::Weight(400)),
         6 => ("Turret Road", cosmic_text::Weight(400)),
         7 => ("Bungee Shade", cosmic_text::Weight(400)),
+        8 => ("Pilowlava", cosmic_text::Weight(400)),
+        9 => ("Outward", cosmic_text::Weight(400)),
         _ => (INTER_FAMILY, weight),
     };
     Attrs::new().family(Family::Name(family)).weight(weight)
