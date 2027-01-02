@@ -15,24 +15,25 @@ M = "native/android/AndroidManifest.xml"
 cambiar(M, '<uses-permission android:name="android.permission.WAKE_LOCK" />',
 '''<uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />''')
 cambiar(M, 'android:label="Mochy Native"', 'android:label="Mochy Native"\n        android:requestLegacyExternalStorage="true"')
 
 # ---------- Java: explorador de archivos ----------
 J = "native/android/MochyActivity.java"
-cambiar(J, '    @Override protected void onCreate(Bundle b) {', '''    // ---------- archivos: 0 imagen, 1 canciones, 2 carpeta, 3 cualquiera, 4 permiso de música ----------
+cambiar(J, '    @Override protected void onCreate(Bundle b) {', '''    // ---------- archivos: 0 imagen (galería), 1 canciones, 2 carpeta, 3 cualquiera, 4 permiso de música ----------
     private static native void elegido(int pedido, String rutas);
     private final android.util.SparseIntArray pedidos = new android.util.SparseIntArray();
 
     public void elegir(final int pedido, final int modo) {
         runOnUiThread(() -> {
             if (modo == 4) { pedirMusica(pedido); return; }
+            if (modo == 0) { pedirFotos(pedido); return; }
             try {
                 Intent i = new Intent(modo == 2 ? Intent.ACTION_OPEN_DOCUMENT_TREE : Intent.ACTION_OPEN_DOCUMENT);
                 if (modo != 2) {
                     i.addCategory(Intent.CATEGORY_OPENABLE);
-                    i.setType(modo == 0 ? "image/*" : modo == 1 ? "audio/*" : "*/*");
-                    if (modo == 0) i.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/gif", "image/png", "image/jpeg", "image/webp"});
+                    i.setType(modo == 1 ? "audio/*" : "*/*");
                     if (modo == 1) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                 }
                 pedidos.put(100 + modo, pedido);
@@ -42,6 +43,30 @@ cambiar(J, '    @Override protected void onCreate(Bundle b) {', '''    // ------
                 elegido(pedido, "");
             }
         });
+    }
+
+    // la galería: primero el permiso de fotos; solo enseña imágenes, nunca videos
+    private String permisoDeFotos() {
+        return Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES" : "android.permission.READ_EXTERNAL_STORAGE";
+    }
+
+    private void pedirFotos(int pedido) {
+        pedidos.put(105, pedido);
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(permisoDeFotos()) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[] {permisoDeFotos()}, 105);
+        else abrirGaleria(pedido);
+    }
+
+    private void abrirGaleria(int pedido) {
+        pedidos.put(100, pedido);
+        try {
+            Intent i = new Intent(Intent.ACTION_PICK, android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+            i.setType("image/*");
+            startActivityForResult(i, 100);
+        } catch (Exception e) {
+            avisar("No se encontró la galería");
+            elegido(pedido, "");
+        }
     }
 
     private void avisar(final String texto) {
@@ -62,6 +87,16 @@ cambiar(J, '    @Override protected void onCreate(Bundle b) {', '''    // ------
     }
 
     @Override public void onRequestPermissionsResult(int codigo, String[] permisos, int[] dados) {
+        if (codigo == 105) {
+            if (dados.length > 0 && dados[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) abrirGaleria(pedidos.get(105));
+            else {
+                avisar("Mochy necesita permiso para ver tus fotos");
+                if (Build.VERSION.SDK_INT >= 23 && !shouldShowRequestPermissionRationale(permisoDeFotos()))
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", getPackageName(), null)));
+                elegido(pedidos.get(105), "");
+            }
+            return;
+        }
         if (codigo != 104) return;
         boolean si = dados.length > 0 && dados[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
         if (!si) {
@@ -133,6 +168,16 @@ cambiar(J, '    @Override protected void onCreate(Bundle b) {', '''    // ------
             byte[] trozo = new byte[65536];
             int n;
             while ((n = in.read(trozo)) > 0) out.write(trozo, 0, n);
+        }
+        if (modo == 0) {
+            String tipo = String.valueOf(getContentResolver().getType(uri));
+            if (!tipo.matches("image/(gif|png|jpeg|webp)")) {
+                Bitmap b = BitmapFactory.decodeFile(destino.getPath());
+                if (b != null) {
+                    destino = new java.io.File(dir, "convertida.png");
+                    try (java.io.OutputStream out = new java.io.FileOutputStream(destino)) { b.compress(Bitmap.CompressFormat.PNG, 100, out); }
+                }
+            }
         }
         return destino.getPath();
     }
@@ -340,4 +385,35 @@ cambiar(K, "        if self.small.as_ref().is_some_and(|s| s.skin != skin) {", '
         if self.small.as_ref().is_some_and(|s| otra || s.skin != skin) {''')
 cambiar(K, "if !dancer_on || self.big.as_ref().is_some_and(|b| b.skin != skin) {", "if !dancer_on || self.big.as_ref().is_some_and(|b| otra || b.skin != skin) {")
 cambiar(K, "if !dancer_on || self.pending.as_ref().is_some_and(|(s, _)| *s != skin) {", "if !dancer_on || self.pending.as_ref().is_some_and(|(s, _)| otra || *s != skin) {")
+# vista previa dentro de "Mi personaje", para ver el cambio al momento
+cambiar(K, "// la miniatura para la letra:", '''// el muñeco ya cargado, para la vista previa de Ajustes
+pub(crate) fn previa(scene: &mut Scene, area: Rect, t: f32) {
+    if let Some(dancer) = MINI.with(Cell::get) {
+        draw_figure(scene, dancer, t, area, 1.0);
+    }
+}
+
+// la miniatura para la letra:''')
+cambiar(P, "    // abrir selector de archivos nativo\n", '''    // al elegir un GIF se enciende el baile, si estaba apagado
+    if ui.clicked(pick_dancer) && !pref_bool(&shell.settings, &["appearance", "dancer"], true) {
+        set_pref(&mut shell.settings, &["appearance", "dancer"], json!(true));
+        *_dirty = true;
+    }
+    let reloj = ui.time();
+    ui.keep_moving();
+    let vista_gif = paint(move |p: &mut Painter<'_>, r: Rect| super::skin::previa(p.scene, r, reloj)).size(96.0, 96.0);
+    let cara = super::skin::knob();
+    let vista_foto = paint(move |p: &mut Painter<'_>, r: Rect| {
+        if let Some(img) = cara {
+            p.scene.image(img, r, r.w * 0.5, 1.0);
+        }
+    })
+    .size(64.0, 64.0);
+
+    // abrir selector de archivos nativo
+''')
+cambiar(P, '''        .child(df)''', '''        .child(vista_gif)
+        .child(df)''')
+cambiar(P, '''        .child(cf)''', '''        .child(vista_foto)
+        .child(cf)''')
 print("archivos.py: selector de archivos y música local listos")
