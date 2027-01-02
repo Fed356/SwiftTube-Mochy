@@ -199,6 +199,10 @@ thread_local! {
 
 // aparece o desaparece el muñeco grande con la animación 4; devuelve si todavía se está moviendo
 pub(crate) fn grande(ver: bool) -> bool {
+    if ver {
+        // el chiquito se va en cuanto llega el grande
+        VISTO.with(|v| v.set(None));
+    }
     GRANDE.with(|g| {
         let (antes, mut desde, roto, visto) = g.get();
         let ahora = std::time::Instant::now();
@@ -224,7 +228,14 @@ thread_local! {
 }
 
 pub(crate) fn chiquito_visto() {
-    VISTO.with(|v| v.set(Some(std::time::Instant::now())));
+    // mientras está el grande, el chiquito no sale
+    let hay_grande = GRANDE.with(|g| {
+        let (ver, _, _, visto) = g.get();
+        ver && visto.is_some_and(|v| v.elapsed().as_secs_f32() < 0.5)
+    });
+    if !hay_grande {
+        VISTO.with(|v| v.set(Some(std::time::Instant::now())));
+    }
 }
 
 // si el chiquito está en pantalla y cuánto lleva el cambio, de 0 a 1
