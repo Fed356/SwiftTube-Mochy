@@ -54,7 +54,7 @@ reemplazar("native/src/shell/settings.rs", '"Pilowlava", "Outward"]', '"Pilowlav
 reemplazar("native/src/shell/lyrics.rs", "9 => 1.4, ", "")
 
 
-# muñeco de la letra: solo en modo palabra, más chico y saltando letra por letra
+# muñeco de la letra: chico, salta letra por letra o, sin tiempos por palabra, de línea en línea
 def muneco():
     ruta = "native/src/shell/lyrics.rs"
     t = open(ruta, encoding="utf-8").read()
@@ -64,9 +64,6 @@ def muneco():
         assert t.count(viejo) == veces, f"muñeco: no encontre {viejo!r}"
         t = t.replace(viejo, nuevo)
 
-    cambia('PET.store(pref_bool(settings, &["lyricsStyle", "pet"], false), Ordering::Relaxed);',
-           'PET.store(pref_bool(settings, &["lyricsStyle", "pet"], false) && super::settings_prefs::pref_str(settings, &["lyricsStyle", "mode"], "linea") == "palabra", Ordering::Relaxed);')
-
     # la línea que suena anota dónde está la letra actual
     cambia("look.high_bloom, true, rd)", "look.high_bloom, true, d == 0, rd)")
     cambia("scale, None, false, false, None)", "scale, None, false, false, false, None)", 2)
@@ -74,10 +71,10 @@ def muneco():
            "    glow: bool,\n    track: bool,\n    readings: Option<Readings>,\n) -> El<'a> {")
     cambia("        let pad = (size * 0.28).ceil();\n",
            """        let pad = (size * 0.28).ceil();
-        if track && frame.timed && PET.load(Ordering::Relaxed) {
+        if track && PET.load(Ordering::Relaxed) {
             let dpi = p.scene.scale();
             let laid = p.text.layout(&text_owned, style, dpi);
-            if let Some(w) = frame.spans.get(frame.head_word) {
+            if let Some(w) = frame.spans.get(frame.head_word).filter(|_| frame.timed) {
                 let head = sweep_head(&frame.spans, frame.head_word, frame.now);
                 let k = head.floor().clamp(0.0, (w.letters.max(1) - 1) as f32) as usize;
                 let byte = text_owned[w.start_byte..w.end_byte].char_indices().nth(k).map_or(w.start_byte, |(off, _)| w.start_byte + off);
@@ -94,6 +91,12 @@ def muneco():
                     let y = from.1 + (to.1 - from.1) * u - (u * std::f32::consts::PI).sin().max(0.0) * size * 0.5;
                     LETRA.with(|c| c.set(Some((x, y))));
                 }
+            } else if let Some(g) = laid.glyphs.first() {
+                // letra sin tiempos por palabra: cae sobre el comienzo de la línea que suena
+                let rise = frame.whole_rise.clamp(0.0, 1.0);
+                let x = rect.x + g.left + g.advance * 0.5;
+                let y = rect.y + g.line as f32 * line_pitch - shift + size * 0.2 - (rise * std::f32::consts::PI).sin().max(0.0) * size * 0.8;
+                LETRA.with(|c| c.set(Some((x, y))));
             }
         }
 """)
@@ -141,13 +144,9 @@ fn pet_hop<'a>(ui: &mut Ui, look: &LyricsLook, _song: usize, _sung: usize, _righ
     cambia("if !PET.load(Ordering::Relaxed) {\n        return list;\n    }\n", "")
     guardar(ruta, t)
 
-    # el grande se va y vuelve con la animación 4 (temblor y polvo)
+    # el grande se queda siempre; aquí solo se agrega la animación del chiquito
     ruta = "native/src/shell/skin.rs"
     t = open(ruta, encoding="utf-8").read()
-    cambia("draw_figure(scene, big.dancer, self.dance_t, area, opacity);",
-        """let (activo, t) = estado_chiquito();
-            let roto = if activo { t } else { 1.0 - t };
-            temblor(scene, area, roto, opacity, |scene, area| draw_figure(scene, big.dancer, self.dance_t, area, opacity));""")
     t += """
 thread_local! {
     static VISTO: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
