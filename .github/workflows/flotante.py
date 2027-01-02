@@ -144,10 +144,80 @@ fn pet_hop<'a>(ui: &mut Ui, look: &LyricsLook, _song: usize, _sung: usize, _righ
     cambia("if !PET.load(Ordering::Relaxed) {\n        return list;\n    }\n", "")
     guardar(ruta, t)
 
-    # el grande se queda siempre; aquí solo se agrega la animación del chiquito
+    # con «Muñeco en la letra», el grande solo sale en las pausas de la letra
+    with open("native/src/shell/lyrics.rs", "a", encoding="utf-8") as f:
+        f.write(r'''
+// SwiftTube: si está encendido «Muñeco en la letra»
+pub(crate) fn pet_on() -> bool {
+    PET.load(Ordering::Relaxed)
+}
+
+// si en este momento no hay letra que leer: la entrada, los huecos entre líneas y el final
+pub(crate) fn en_pausa(state: &LyricsState, now: f64) -> bool {
+    let found = match state {
+        LyricsState::Found(found) if found.is_synced => found,
+        LyricsState::Finding => return false,
+        _ => return true,
+    };
+    let lines: Vec<&LyricLine> = visible(&found.lines).collect();
+    let Some(first) = lines.first() else { return true };
+    if now < first.time {
+        return first.time >= INTERLUDE_SECS;
+    }
+    let i = lines.iter().rposition(|l| l.time <= now).unwrap_or(0);
+    let line = lines[i];
+    // donde acaba la línea; sin tiempos por palabra, la marca vacía que la sigue
+    let from = line
+        .end
+        .or_else(|| line.words.last().map(|w| w.end))
+        .or_else(|| found.lines.iter().find(|l| l.time > line.time && l.text.trim().is_empty()).map(|l| l.time));
+    let Some(from) = from else { return false };
+    match lines.get(i + 1) {
+        Some(next) => next.time - from >= INTERLUDE_SECS && now >= from && now < next.time,
+        None => now >= from,
+    }
+}
+''')
+
+    cambiar_en = "native/src/shell/player.rs"
+    p = open(cambiar_en, encoding="utf-8").read()
+    viejo = "shell.skin_art.draw_dancer(scene, dancer_area, 1.0 - swap);"
+    assert p.count(viejo) == 1, "no encontre el muñeco grande en player.rs"
+    guardar(cambiar_en, p.replace(viejo, """if super::skin::grande(!lyrics::pet_on() || lyrics::en_pausa(&shell.lyrics, now)) {
+                ui.keep_moving();
+            }
+            """ + viejo))
     ruta = "native/src/shell/skin.rs"
     t = open(ruta, encoding="utf-8").read()
+    cambia("draw_figure(scene, big.dancer, self.dance_t, area, opacity);",
+           "temblor(scene, area, GRANDE.with(Cell::get).2, opacity, |scene, area| draw_figure(scene, big.dancer, self.dance_t, area, opacity));")
     t += """
+thread_local! {
+    // si el grande debe verse, cuándo empezó a cambiar, cuánto está deshecho (0 entero, 1 nada) y la última vez que se miró
+    static GRANDE: Cell<(bool, Option<std::time::Instant>, f32, Option<std::time::Instant>)> = const { Cell::new((true, None, 0.0, None)) };
+}
+
+// aparece o desaparece el muñeco grande con la animación 4; devuelve si todavía se está moviendo
+pub(crate) fn grande(ver: bool) -> bool {
+    GRANDE.with(|g| {
+        let (antes, mut desde, roto, visto) = g.get();
+        let ahora = std::time::Instant::now();
+        // al abrir el reproductor ya sale como toca, sin animación
+        if visto.is_none_or(|v| v.elapsed().as_secs_f32() > 0.5) {
+            g.set((ver, None, if ver { 0.0 } else { 1.0 }, Some(ahora)));
+            return false;
+        }
+        if antes != ver {
+            // si cambia a media animación, sigue desde donde iba
+            let hecho = if ver { 1.0 - roto } else { roto };
+            desde = ahora.checked_sub(std::time::Duration::from_secs_f32(hecho * 2.1));
+        }
+        let t = desde.map_or(1.0, |d| (d.elapsed().as_secs_f32() / 2.1).min(1.0));
+        g.set((ver, desde, if ver { 1.0 - t } else { t }, Some(ahora)));
+        t < 1.0
+    })
+}
+
 thread_local! {
     static VISTO: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
     static CAMBIO: Cell<(bool, Option<std::time::Instant>)> = const { Cell::new((false, None)) };

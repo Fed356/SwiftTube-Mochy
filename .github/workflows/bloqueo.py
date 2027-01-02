@@ -31,12 +31,31 @@ pub(crate) fn avance() -> Option<f32> {
 }
 pub(crate) const LADO: f32 = 36.0;
 
+static AVISO: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+const AVISO_SECS: f32 = 2.5;
+
+// se tocó la pantalla estando bloqueada
+pub(crate) fn avisar() {
+    if let Ok(mut a) = AVISO.lock() {
+        *a = Some(std::time::Instant::now());
+    }
+}
+
+// cuánto se ve el aviso, de 0 a 1, mientras dura
+pub(crate) fn aviso() -> Option<f32> {
+    let t = (*AVISO.lock().ok()?)?.elapsed().as_secs_f32();
+    (t < AVISO_SECS).then(|| (t / 0.15).min((AVISO_SECS - t) / 0.4).clamp(0.0, 1.0))
+}
+
 pub(crate) fn bloqueado() -> bool {
     BLOQUEADO.load(Ordering::Relaxed)
 }
 
 pub(crate) fn poner(si: bool) {
     BLOQUEADO.store(si, Ordering::Relaxed);
+    if let Ok(mut a) = AVISO.lock() {
+        *a = None;
+    }
     if let Ok(mut c) = CAMBIO.lock() {
         *c = Some(std::time::Instant::now());
     }
@@ -83,7 +102,7 @@ cambiar(J, "    @Override protected void onCreate(Bundle b) {",
 
     @Override protected void onCreate(Bundle b) {''')
 
-# toques: bloqueado no pasa nada salvo mantener el candado 2 segundos
+# toques: bloqueado solo responde el candado; tocar otra cosa muestra el aviso
 cambiar(L, "        let now = Instant::now();\n        match touch.phase {\n            TouchPhase::Started if self.finger.is_none() => {",
 '''        let now = Instant::now();
         if candado::bloqueado() {
@@ -93,9 +112,10 @@ cambiar(L, "        let now = Instant::now();\n        match touch.phase {\n    
                 TouchPhase::Started if self.finger.is_none() && on_lock => {
                     self.finger = Some(Finger { id: touch.id, from: at, last: at, down_at: now, moved_at: now, velocity: (0.0, 0.0), scrolling: false, held: true });
                 }
+                TouchPhase::Started if !on_lock => candado::avisar(),
                 TouchPhase::Ended if self.finger.is_some_and(|f| f.id == touch.id) => {
-                    let Some(finger) = self.finger.take() else { return };
-                    if on_lock && now.saturating_duration_since(finger.down_at).as_secs_f32() >= 2.0 {
+                    self.finger = None;
+                    if on_lock {
                         candado::poner(false);
                     }
                 }
@@ -133,6 +153,17 @@ cambiar(P, "        content(shell, ui, scene, text_system, w, h, time);\n    }\n
     if cfg!(target_os = "android") && crate::candado::bloqueado() {
         scene.fill(full, 0.0, Color::BLACK.with_alpha(0.4));
         draw_lock(ui, scene, text_system, h, true, 1.0);
+        if let Some(alpha) = crate::candado::aviso() {
+            ui.keep_moving();
+            let pill = row()
+                .px(20.0)
+                .py(12.0)
+                .radius(22.0)
+                .bg(Color::BLACK.with_alpha(0.82))
+                .opacity(alpha)
+                .child(text("Usa el botón de desbloquear para poder usar el reproductor", bold(14.0, TEXT)));
+            ui.render(scene, text_system, row().w_full().h_full().center().child(pill), full);
+        }
     }
     if moving {''')
 cambiar(P, "    let info = info_block(shell, ui, cw, h, controls_vis);\n    ui.render(scene, text_system, info, Rect::new(0.0, 0.0, cw, h));\n",
